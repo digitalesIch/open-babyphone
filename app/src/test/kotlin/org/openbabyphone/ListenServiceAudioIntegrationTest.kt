@@ -184,7 +184,12 @@ class ListenServiceAudioIntegrationTest {
                 controller.destroy()
                 child.thread.join(CHILD_JOIN_TIMEOUT_MILLIS)
             }
-            child.failure.get()?.let { throw it }
+            // A rejected playback write closes the socket while the scripted child
+            // may still be writing frames. That close is expected here; only other
+            // child-thread failures indicate a test-harness problem.
+            child.failure.get()?.let { failure ->
+                if (failure !is java.net.SocketException) throw failure
+            }
         }
     }
 
