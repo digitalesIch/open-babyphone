@@ -7,7 +7,7 @@ claims F-Droid acceptance, scanner success, or publication.
 ## Build Facts
 
 - Application ID: `org.openbabyphone`
-- Latest published version: `1.1.0-alpha.17`, `versionCode 32`
+- Latest published version: `1.1.0-alpha.18`, `versionCode 33`
 - Minimum Android: API 30; target SDK remains 34; compile SDK is 37
 - Required JDK: 21; generated JVM bytecode targets Java 17
 - Current `main` uses Gradle wrapper 9.8.1 and Android Gradle Plugin 9.3.1
@@ -21,7 +21,7 @@ claims F-Droid acceptance, scanner success, or publication.
   `x86_64`. It is not a cryptography library. Review it explicitly in scanner
   output and verify every ELF `LOAD` alignment rather than claiming a
   native-library-free APK.
-- R8 remains disabled for versionCode 32. Enabling shrinking this late could
+- R8 remains disabled for versionCode 33. Enabling shrinking this late could
   change reflection, serialization, and security-sensitive behavior; the
   Bouncy Castle size cost is accepted until dedicated rules and focused checks
   are reviewed.

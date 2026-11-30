@@ -46,4 +46,4 @@ sha256sum <signed-release.apk> > <signed-release.apk>.sha256
 
 R8 remains disabled for this release because enabling it without dedicated keep
 rules and focused behavior checks on the available devices creates unacceptable release risk.
-The resulting Bouncy Castle size overhead is accepted for versionCode 32.
+The resulting Bouncy Castle size overhead is accepted for versionCode 33.

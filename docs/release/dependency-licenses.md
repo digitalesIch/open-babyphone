@@ -1,6 +1,6 @@
 # Direct Dependency License Inventory
 
-Reviewed 2026-10-21 for the current `main` build after `1.1.0-alpha.17` (`versionCode 32`).
+Reviewed 2026-10-21 for the current `main` build after `1.1.0-alpha.18` (`versionCode 33`).
 This is a human-reviewed inventory of dependencies declared directly by the
 Gradle build and of shipped attributed assets. It is not a complete transitive
 software bill of materials. Gradle dependency verification records checksums,
