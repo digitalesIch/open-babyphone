@@ -30,7 +30,9 @@ internal class AudioDeliveryHealth(
     private val lostAfterMs: Long = 10_000L
 ) {
     private var lastDeliveryAt = 0L
-    private var hasDeliveredAudio = false
+    var hasDeliveredAudio = false
+        @Synchronized get
+        private set
     private var armed = false
 
     @Synchronized

@@ -65,7 +65,7 @@ phones. Notification shade behavior, physical microphone/playback, QR camera
 scanning, router discovery, screen-off reliability, OEM process management,
 Bluetooth/wired output, and overnight operation remain device-only checks.
 
-Host tests verify jitter-buffer ordering, timestamp wrap arithmetic, target bounds, and concealment samples deterministically. They do not measure end-to-end latency, dropout audibility, `AudioRecord` short-read behavior on real hardware, or `AudioTrack` scheduling; those remain physical-device checks and no network or performance improvement should be inferred from the host tests alone.
+Host tests simulate eight hours of 20 ms audio frames with the parent clock running 10 ppm faster or slower than the child clock. Fresh frames must remain playable, while a 300 ms delay must still be rejected. Other tests cover timestamp wrap, persistent delay, jitter-buffer ordering, target bounds, and concealment samples. These tests do not measure end-to-end latency, dropout audibility, `AudioRecord` short reads on real hardware, or `AudioTrack` scheduling.
 
 The practical solo-maintainer walkthrough is at
 [`docs/testing/maintainer-device-checklist.md`](testing/maintainer-device-checklist.md).
@@ -87,7 +87,7 @@ Covers:
 - ViewModels: `DiscoverViewModel`, `MonitorViewModel`, `ListenViewModel`, `WifiDirectParentViewModel`
 - Trusted child: protected credential encryption, migration, authenticated persistence, reset, deletion, and process recreation
 - Microphone: `MicrophoneSensitivity` gain levels, settings persistence with legacy migration, live apply without service restart
-- Listen service: alert behavior, audio end-to-end gating plus worker error mapping, handshake, readiness, resume routing
+- Listen service: authenticated retry after a handshake timeout, complete-write gating, worker error mapping, and one loss alert for playback failure after verified audio even while muted. An initial playback failure must not raise a post-delivery loss alert. Readiness and resume routing are also covered.
 - Monitor service: handshake accept/reject, audio producer error mapping, notifications
 - Services: connection-manager callbacks, repository state, session/failure policy, sticky-start recovery, redelivery tracking, worker generations
 - Wi-Fi Direct: callback gate, error mapping, TXT-record parsing, listen cleanup

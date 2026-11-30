@@ -225,6 +225,7 @@
     <string name="connection_lost_alert_text">The child device connection was lost.</string>
     <string name="audio_interrupted_alert_title">Audio interrupted</string>
     <string name="audio_interrupted_alert_text">No verified audio is arriving. Automatic recovery is in progress.</string>
+    <string name="audio_stopped_alert_text">Audio from the child phone has stopped. Open the app to resume listening.</string>
     <string name="service_recovery_channel">Service recovery</string>
     <string name="monitor_recovery_action_title">Monitoring needs attention</string>
     <string name="monitor_recovery_action_text">Android could not restart microphone monitoring in the background. Open the app to restart it.</string>

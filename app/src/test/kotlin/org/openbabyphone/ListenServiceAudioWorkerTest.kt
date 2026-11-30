@@ -386,11 +386,10 @@ class ListenServiceAudioWorkerTest {
             Socket::class.java,
             SessionInfo::class.java,
             WorkerClaim::class.java,
-            AtomicBoolean::class.java,
             AtomicBoolean::class.java
         ).run {
             isAccessible = true
-            requireNotNull(invoke(service, socket, session, claim, AtomicBoolean(false), AtomicBoolean(false)))
+            requireNotNull(invoke(service, socket, session, claim, AtomicBoolean(false)))
         }
     }
 
