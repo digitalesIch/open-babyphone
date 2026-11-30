@@ -15,13 +15,13 @@ RepoType: git
 Repo: https://github.com/digitalesIch/open-babyphone.git
 
 Builds:
-  - versionName: 1.1.0-alpha.17
-    versionCode: 32
+  - versionName: 1.1.0-alpha.18
+    versionCode: 33
     commit: <release-tag-or-immutable-commit>
     gradle:
       - yes
 
 AutoUpdateMode: None
 UpdateCheckMode: None
-CurrentVersion: 1.1.0-alpha.17
-CurrentVersionCode: 32
+CurrentVersion: 1.1.0-alpha.18
+CurrentVersionCode: 33

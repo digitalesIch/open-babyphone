@@ -1,7 +1,18 @@
 Open Babyphone (fork of Child Monitor)
 ======================================
 
-September 2026: 1.1.0-alpha.17 (current development version, versionCode 32)
+September 2026: 1.1.0-alpha.18 (current development version, versionCode 33)
+
+  * Consolidate parent alerts into one tone and notification per outage, and raise a
+    Listening stopped alert when playback fails after verified audio, including while
+    muted, without alerting before the first delivered frame
+  * Retry a handshake that timed out instead of forcing a new pairing, and compensate
+    sender-clock drift overnight so fresh audio stays playable
+  * Refresh Bouncy Castle to 1.87, kotlinx-serialization-json to 1.13.0, the Compose
+    screenshot validation API to 0.0.1-alpha17, and the Gradle wrapper to 9.9.2 with
+    verification checksums
+
+September 2026: 1.1.0-alpha.17 (versionCode 32)
 
   * Fix parent audio starvation after short scheduling or network bursts: release the
     evicted jitter-buffer slot, count pool exhaustion, stop scheduling replacement audio
