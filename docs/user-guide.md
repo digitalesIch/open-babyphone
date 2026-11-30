@@ -44,9 +44,10 @@ Settings or Connection Help when a stored relationship should be removed.
 
 While listening, the parent can choose **Mute** to silence the speaker without
 dropping the stream or the session. **Unmute** restores the previous volume.
-Connection-loss and audio-interruption alerts still play while the stream is
-muted. Use **Disconnect** to end the session; Back asks for the same
-confirmation.
+Mute does not silence connection-loss or audio-interruption alerts. If playback
+fails after listening has started, the parent also raises a **Listening stopped**
+alert. Open the app to retry. Use **Disconnect** to end the session; Back asks
+for the same confirmation.
 
 ## Connection Options
 
@@ -84,9 +85,11 @@ The supported setup uses a child pairing code for mutual authentication and
 encrypted transport. The QR code is a convenient way to transfer the same
 pairing information without typing it.
 
-A parent stores credentials only after successful authentication. Resetting
-pairing on the child invalidates older parent credentials. Re-pair the parent
-after a reset, or remove the old relationship with **Forget child**.
+A parent stores credentials only after successful authentication. If the secure
+connection times out, the parent retries automatically using the same pairing
+details. Resetting pairing on the child invalidates older parent credentials.
+Re-pair the parent after a reset, or remove the old relationship with
+**Forget child**.
 
 ## Multiple Parent Devices
 

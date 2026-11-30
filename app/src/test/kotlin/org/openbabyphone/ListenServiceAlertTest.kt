@@ -77,22 +77,9 @@ class ListenServiceAlertTest {
             ExpectedChildIdentity("child-1", "pair-1")
         )
         setPrivateField(service, "registeredSessionToken", token)
-        service.javaClass.getDeclaredMethod("sendConnectionLostAlert").apply {
-            isAccessible = true
-            invoke(service)
-        }
-
-        val nm = context.getSystemService(NotificationManager::class.java)
-        val shadowNm = org.robolectric.Shadows.shadowOf(nm) as ShadowNotificationManager
-        val notifications = shadowNm.activeNotifications
-
-        val alert = notifications.firstOrNull {
-            it.notification.extras.getString(Notification.EXTRA_TITLE) ==
-                context.getString(R.string.connection_lost_alert_title)
-        }
-        assertNotNull("Connection-lost alert notification should exist", alert)
-
-        val contentIntent = alert!!.notification.contentIntent
+        val contentIntent = service.buildAlertNotification(
+            R.string.connection_lost_alert_title, R.string.connection_lost_alert_text
+        ).contentIntent
         assertNotNull("Alert content intent should exist", contentIntent)
 
         val shadowPendingIntent = org.robolectric.Shadows.shadowOf(contentIntent) as ShadowPendingIntent

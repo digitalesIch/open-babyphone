@@ -9,6 +9,8 @@
 package org.openbabyphone
 
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.Intent
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
@@ -23,13 +25,17 @@ import org.openbabyphone.audio.AudioPlaybackSink
 import org.openbabyphone.audio.FrameCodec
 import org.openbabyphone.audio.JitterBuffer
 import org.openbabyphone.service.ListenServiceRepository
+import org.openbabyphone.service.ListenSessionError
 import org.openbabyphone.service.ListenSessionState
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowSystemClock
 import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
+import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -129,6 +135,96 @@ class ListenServiceAudioIntegrationTest {
         }
     }
 
+    @Test
+    fun `muted session alerts once if the playback device fails after verified audio`() {
+        checkPlaybackFailureAlert(deliverFirstFrame = true)
+    }
+
+    @Test
+    fun `playback failure before any verified audio does not raise a loss alert`() {
+        checkPlaybackFailureAlert(deliverFirstFrame = false)
+    }
+
+    private fun checkPlaybackFailureAlert(deliverFirstFrame: Boolean) {
+        ServerSocket(0).use { server ->
+            val child = startAuthenticatedChild(server) { socket, output, key, session ->
+                writeAudioFrames(output, key, session, 0 until JitterBuffer.MAX_TARGET_FRAMES)
+                socket.getInputStream().read()
+            }
+            val intent = listenIntent(server.localPort)
+            val controller = Robolectric.buildService(ListenService::class.java, intent).create()
+            val delivered = CountDownLatch(1)
+            val stopped = CountDownLatch(1)
+            val tones = AtomicInteger()
+            val service = controller.get()
+            service.audioPlaybackFactory = { TestSink { deliverFirstFrame && delivered.count != 0L } }
+            service.onUpdate = delivered::countDown
+            service.onError = stopped::countDown
+            service.playAlertTone = { tones.incrementAndGet() }
+            ListenServiceRepository.setMuted(true)
+
+            try {
+                service.onStartCommand(intent, 0, 1)
+                assertTrue(stopped.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                assertEquals(deliverFirstFrame, delivered.count == 0L)
+                val state = ListenServiceRepository.sessionState.value as ListenSessionState.Error
+                assertEquals(ListenSessionError.Playback, state.type)
+                val expected = if (deliverFirstFrame) 1 else 0
+                assertEquals("Loss alert tones", expected, tones.get())
+                val notifications = shadowOf(application.getSystemService(NotificationManager::class.java))
+                val alerts = notifications.activeNotifications.filter {
+                    it.notification.channelId == ListenService.ALERT_CHANNEL_ID
+                }
+                assertEquals(expected, alerts.size)
+                if (deliverFirstFrame) {
+                    assertEquals(application.getString(R.string.listening_stopped),
+                        alerts.single().notification.extras.getString(Notification.EXTRA_TITLE))
+                }
+            } finally {
+                controller.destroy()
+                child.thread.join(CHILD_JOIN_TIMEOUT_MILLIS)
+            }
+            child.failure.get()?.let { throw it }
+        }
+    }
+
+    @Test
+    fun `expired handshake retries the same child and delivers audio without pairing again`() {
+        ServerSocket(0).use { server ->
+            val expired = startAuthenticatedChild(server, beforeAck = {
+                ShadowSystemClock.advanceBy(Duration.ofSeconds(11))
+            }) { _, _, _, _ -> }
+            val intent = listenIntent(server.localPort)
+            val controller = Robolectric.buildService(ListenService::class.java, intent).create()
+            val service = controller.get()
+            service.reconnectBackoff = ReconnectBackoff(baseDelayMs = 0, jitterMs = 0)
+            service.audioPlaybackFactory = { TestSink() }
+            val outcome = CountDownLatch(1)
+            service.onUpdate = outcome::countDown
+            service.onError = outcome::countDown
+            val closeChild = CountDownLatch(1)
+            var retry: ChildHandle? = null
+            try {
+                service.onStartCommand(intent, 0, 1)
+                expired.thread.join(CHILD_JOIN_TIMEOUT_MILLIS)
+                assertFalse(expired.thread.isAlive)
+                expired.failure.get()?.let { throw it }
+                retry = startAuthenticatedChild(server) { _, output, key, session ->
+                    writeAudioFrames(output, key, session, 0 until JitterBuffer.MAX_TARGET_FRAMES)
+                    check(closeChild.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                }
+                assertTrue(outcome.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS))
+                assertEquals(ListenSessionState.Listening, ListenServiceRepository.sessionState.value)
+            } finally {
+                closeChild.countDown()
+                controller.destroy()
+                server.close()
+                retry?.thread?.join(CHILD_JOIN_TIMEOUT_MILLIS)
+            }
+            retry.failure.get()?.let { throw it }
+        }
+    }
+
     private fun listenIntent(port: Int): Intent {
         val requestId = PendingConnections.store.put(
             PendingConnection(
@@ -148,6 +244,7 @@ class ListenServiceAudioIntegrationTest {
 
     private fun startAuthenticatedChild(
         server: ServerSocket,
+        beforeAck: () -> Unit = {},
         stream: (Socket, OutputStream, ByteArray, ByteArray) -> Unit
     ): ChildHandle {
         val failure = AtomicReference<Throwable?>()
@@ -171,6 +268,7 @@ class ListenServiceAudioIntegrationTest {
                     val streamKey = CryptoHelper.deriveStreamKey(baseKey, Handshake.streamKeyContext(hello))
                     try {
                         check(Handshake.verifyParentResponse(hello, response, authKey))
+                        beforeAck()
                         Handshake.writeChildAck(
                             output,
                             Handshake.createChildAck(
@@ -225,15 +323,21 @@ class ListenServiceAudioIntegrationTest {
         val failure: AtomicReference<Throwable?>
     )
 
-    private class GatedPartialSink : AudioPlaybackSink {
+    private open class TestSink(private val acceptsWrite: () -> Boolean = { true }) : AudioPlaybackSink {
+        override fun start() = Unit
+        override fun write(samples: ShortArray, offset: Int, count: Int) = if (acceptsWrite()) count else -1
+        override fun stop() = Unit
+        override fun setMuted(muted: Boolean) = Unit
+        override fun release() = Unit
+    }
+
+    private class GatedPartialSink : TestSink() {
         val firstWrite = CountDownLatch(1)
         val completionWriteEntered = CountDownLatch(1)
         val releaseCompletion = CountDownLatch(1)
         private val writeCalls = AtomicInteger()
         private val recordedSamples = mutableListOf<Short>()
         private val writeRequests = mutableListOf<Pair<Int, Int>>()
-
-        override fun start() = Unit
 
         override fun write(samples: ShortArray, offset: Int, count: Int): Int {
             val call = writeCalls.incrementAndGet()
@@ -257,12 +361,6 @@ class ListenServiceAudioIntegrationTest {
         fun firstWriteRequests(): List<Pair<Int, Int>> = synchronized(writeRequests) {
             writeRequests.take(2)
         }
-
-        override fun stop() = Unit
-
-        override fun setMuted(muted: Boolean) = Unit
-
-        override fun release() = Unit
     }
 
     private companion object {

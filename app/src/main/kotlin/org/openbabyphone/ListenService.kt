@@ -88,7 +88,7 @@ class ListenService : Service() {
     private var registeredSessionToken: Long? = null
     private var wifiDirectOwnershipToken: Long? = null
     private val deliveryHealth = AudioDeliveryHealth(SystemClock::elapsedRealtime)
-    private val lossAlertSent = AtomicBoolean(false)
+    private var lossAlertSent = false // Guarded by sessionStateLock.
     @Volatile private var alertNotificationVisible = false
     @Volatile private var lastUiUpdateAt = 0L
     private val sessionStateLock = Any()
@@ -106,6 +106,7 @@ class ListenService : Service() {
     }
     internal var audioWriteElapsedRealtime: () -> Long = SystemClock::elapsedRealtime
     internal var audioWriteRetryPause: () -> Unit = { Thread.sleep(AUDIO_WRITE_RETRY_MS) }
+    internal var playAlertTone: () -> Unit = ::playMediaAlert
 
     private val monitoringAudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -151,7 +152,8 @@ class ListenService : Service() {
         var connection: ListenConnection? = null
         return try {
             createNotificationChannel()
-            cancelAlertNotification()
+            // A terminal alert can outlive the service instance that posted it.
+            cancelAlertNotification(force = true)
             val requestId = intent.getStringExtra("requestId").orEmpty()
             val expectedChildId = intent.getStringExtra("expectedChildId").orEmpty()
             val expectedPairingId = intent.getStringExtra("expectedPairingId").orEmpty()
@@ -349,15 +351,8 @@ class ListenService : Service() {
         notificationManager.createNotificationChannel(alertChannel)
     }
 
-    private fun sendConnectionLostAlert() {
-        val notification = buildConnectionLostAlertNotification()
-        notificationManager.notify(ALERT_NOTIFICATION_ID, notification)
-        alertNotificationVisible = true
-    }
-
-    /** Cancels the alert notification only when one is known to be visible. */
-    private fun cancelAlertNotification() {
-        if (!alertNotificationVisible) return
+    private fun cancelAlertNotification(force: Boolean = false) {
+        if (!force && !alertNotificationVisible) return
         alertNotificationVisible = false
         notificationManager.cancel(ALERT_NOTIFICATION_ID)
     }
@@ -374,21 +369,13 @@ class ListenService : Service() {
         onUpdate?.invoke()
     }
 
-    private fun sendAudioInterruptedAlert() {
-        val notification = buildAlertNotification(
-            R.string.audio_interrupted_alert_title,
-            R.string.audio_interrupted_alert_text
-        )
-        notificationManager.notify(ALERT_NOTIFICATION_ID, notification)
-        alertNotificationVisible = true
+    private enum class ListenAlert(val title: Int, val text: Int) {
+        Interrupted(R.string.audio_interrupted_alert_title, R.string.audio_interrupted_alert_text),
+        ConnectionLost(R.string.connection_lost_alert_title, R.string.connection_lost_alert_text),
+        Stopped(R.string.listening_stopped, R.string.audio_stopped_alert_text)
     }
 
-    private fun buildConnectionLostAlertNotification(): Notification = buildAlertNotification(
-        R.string.connection_lost_alert_title,
-        R.string.connection_lost_alert_text
-    )
-
-    private fun buildAlertNotification(titleRes: Int, textRes: Int): Notification {
+    internal fun buildAlertNotification(titleRes: Int, textRes: Int): Notification {
         val contentIntent = buildResumePendingIntent(ALERT_REQUEST_CODE)
         return NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
             .setSmallIcon(R.drawable.listening_notification)
@@ -439,7 +426,7 @@ class ListenService : Service() {
         if (onError === error) onError = null
     }
 
-    private val reconnectBackoff = ReconnectBackoff()
+    internal var reconnectBackoff = ReconnectBackoff()
     private val reconnectWakeSignal = ReconnectWakeSignal()
 
     private fun resolveConnection(
@@ -511,7 +498,6 @@ class ListenService : Service() {
     private fun doListen(connection: ListenConnection, claim: WorkerClaim) {
         val address = connection.address
         val port = connection.port
-        val hasVerifiedAudio = AtomicBoolean(false)
         synchronized(sessionStateLock) {
             deliveryHealth.disarm()
         }
@@ -611,7 +597,6 @@ class ListenService : Service() {
                                     socket,
                                     sessionInfo,
                                     claim,
-                                    hasVerifiedAudio,
                                     verifiedAudioThisConnection
                                 )
                             }
@@ -643,7 +628,7 @@ class ListenService : Service() {
                             }
                         } else {
                             Log.e(TAG, "Max reconnect attempts reached")
-                            handleConnectionFailure(hasVerifiedAudio.get(), claim)
+                            handleConnectionFailure(claim)
                             shouldReconnect = false
                         }
                     }
@@ -666,7 +651,7 @@ class ListenService : Service() {
                             } else {
                                 Log.e(TAG, "Connection failed after $MAX_RECONNECT_ATTEMPTS attempts")
                             }
-                            handleConnectionFailure(hasVerifiedAudio.get(), claim)
+                            handleConnectionFailure(claim)
                             shouldReconnect = false
                         }
                     }
@@ -674,14 +659,14 @@ class ListenService : Service() {
                     closeCurrentSocket(claim)
                     Log.e(TAG, "Invalid socket parameters", e)
                     if (isWorkerActive(claim)) {
-                        handleConnectionFailure(hasVerifiedAudio.get(), claim)
+                        handleConnectionFailure(claim)
                     }
                     shouldReconnect = false
                 } catch (e: RuntimeException) {
                     closeCurrentSocket(claim)
                     Log.e(TAG, "Unexpected listen worker failure", e)
                     if (isWorkerActive(claim)) {
-                        handleConnectionFailure(hasVerifiedAudio.get(), claim)
+                        handleConnectionFailure(claim)
                     }
                     shouldReconnect = false
                 }
@@ -710,8 +695,8 @@ class ListenService : Service() {
         isRunning && workerGeneration.isCurrent(claim)
 
     private fun closeCurrentSocket(claim: WorkerClaim) {
-        if (!workerGeneration.isCurrent(claim)) return
         val socket = synchronized(sessionStateLock) {
+            if (!workerGeneration.isCurrent(claim)) return
             currentSocket.also { currentSocket = null }
         }
         try {
@@ -731,7 +716,7 @@ class ListenService : Service() {
         val thread = synchronized(sessionStateLock) {
             if (!isWorkerActive(claim)) return
             deliveryHealth.disarm()
-            lossAlertSent.set(false)
+            lossAlertSent = false
             if (deliveryHealthThread?.isAlive == true) return
             Thread {
                 runDeliveryHealthWatchdog(claim)
@@ -762,17 +747,12 @@ class ListenService : Service() {
             if (lossTransition) {
                 synchronized(sessionStateLock) {
                     if (isWorkerActive(claim) && !terminalFailure &&
-                        deliveryHealth.status() == AudioDeliveryStatus.Lost &&
-                        lossAlertSent.compareAndSet(false, true)
+                        deliveryHealth.status() == AudioDeliveryStatus.Lost
                     ) {
-                        try {
-                            playAlert(terminal = false)
-                        } catch (e: RuntimeException) {
-                            Log.e(TAG, "Failed to raise audio delivery alert", e)
-                        }
+                        raiseAlertOnce(ListenAlert.Interrupted)
+                        closeCurrentSocket(claim)
                     }
                 }
-                closeCurrentSocket(claim)
             }
             try {
                 Thread.sleep(DELIVERY_HEALTH_POLL_MS)
@@ -795,8 +775,8 @@ class ListenService : Service() {
         }
     }
 
-    private fun handleConnectionFailure(hasVerifiedAudio: Boolean, claim: WorkerClaim) {
-        when (classifyTerminalConnectionFailure(hasVerifiedAudio)) {
+    private fun handleConnectionFailure(claim: WorkerClaim) {
+        when (classifyTerminalConnectionFailure(deliveryHealth.hasDeliveredAudio)) {
             TerminalConnectionFailure.Unreachable ->
                 handleTerminalFailure(ListenSessionError.Unreachable, claim)
             TerminalConnectionFailure.Lost -> handleTerminalLoss(claim)
@@ -804,20 +784,20 @@ class ListenService : Service() {
     }
 
     private fun handleTerminalLoss(claim: WorkerClaim) {
-        handleTerminalState(claim, raiseConnectionAlert = true) {
+        handleTerminalState(claim, ListenAlert.ConnectionLost) {
             ListenServiceRepository.updateLost()
         }
     }
 
     private fun handleTerminalFailure(type: ListenSessionError, claim: WorkerClaim) {
-        handleTerminalState(claim, raiseConnectionAlert = false) {
+        handleTerminalState(claim, ListenAlert.Stopped) {
             ListenServiceRepository.updateError(type, getString(R.string.disconnected))
         }
     }
 
     private fun handleTerminalState(
         claim: WorkerClaim,
-        raiseConnectionAlert: Boolean,
+        alert: ListenAlert,
         publishState: () -> Unit
     ) {
         val terminalOwnership = synchronized(sessionStateLock) {
@@ -826,12 +806,14 @@ class ListenService : Service() {
             } else {
                 terminalFailure = true
                 isRunning = false
+                val hadAudio = deliveryHealth.hasDeliveredAudio
                 deliveryHealth.disarm()
                 publishState()
                 TerminalOwnership(
                     registeredSessionToken,
                     wifiDirectOwnershipToken,
-                    redeliveryTracker.consumeFailure(claim)
+                    redeliveryTracker.consumeFailure(claim),
+                    hadAudio
                 )
             }
         }
@@ -843,15 +825,9 @@ class ListenService : Service() {
         }
         terminalOwnership.wifiDirectToken?.let(wifiDirectCleanupCoordinator()::cleanup)
         closeCurrentSocket(claim)
-        if (!workerGeneration.isCurrent(claim)) return
-        if (raiseConnectionAlert && workerGeneration.isCurrent(claim) &&
-            lossAlertSent.compareAndSet(false, true)
-        ) {
-            try {
-                playAlert(terminal = true)
-            } catch (e: RuntimeException) {
-                Log.e(TAG, "Failed to raise terminal connection alert", e)
-            }
+        synchronized(sessionStateLock) {
+            if (!workerGeneration.isCurrent(claim)) return
+            if (terminalOwnership.hadAudio) raiseAlertOnce(alert)
         }
         if (!workerGeneration.isCurrent(claim)) return
         try {
@@ -880,9 +856,12 @@ class ListenService : Service() {
     private data class TerminalOwnership(
         val sessionToken: Long?,
         val wifiDirectToken: Long?,
-        val recoveryRequired: Boolean
+        val recoveryRequired: Boolean,
+        val hadAudio: Boolean
     )
 
+    // Transport exceptions propagate to the bounded reconnect loop. Returning
+    // null here ends the session and directs the parent to pair again.
     private fun performHandshake(
         socket: Socket,
         pairingCode: CharArray,
@@ -938,9 +917,6 @@ class ListenService : Service() {
                 hello.childId,
                 hello.pairingId
             )
-        } catch (e: IOException) {
-            Log.e(TAG, "Handshake failed", e)
-            null
         } finally {
             authKey?.fill(0)
             baseKey?.fill(0)
@@ -970,7 +946,6 @@ class ListenService : Service() {
         socket: Socket,
         sessionInfo: SessionInfo,
         claim: WorkerClaim,
-        hasVerifiedAudio: AtomicBoolean,
         verifiedAudioThisConnection: AtomicBoolean
     ): StreamResult {
         Log.i(TAG, "Setting up stream")
@@ -1154,9 +1129,8 @@ class ListenService : Service() {
                                     deliveryHealth.markDelivered()
                                 ) {
                                     volumeHistory.onAudioData(decodedBuffer, 0, sampleCount)
-                                    hasVerifiedAudio.set(true)
                                     verifiedAudioThisConnection.set(true)
-                                    lossAlertSent.set(false)
+                                    lossAlertSent = false
                                     redeliveryTracker.markRecovered(claim)
                                     ListenServiceRepository.updateListening()
                                     cancelAlertNotification()
@@ -1333,8 +1307,24 @@ class ListenService : Service() {
         }
     }
 
-    private fun playAlert(terminal: Boolean) {
-        if (terminal) sendConnectionLostAlert() else sendAudioInterruptedAlert()
+    /** Called under sessionStateLock so the watchdog and terminal errors share one alert per outage. */
+    private fun raiseAlertOnce(alert: ListenAlert) {
+        if (lossAlertSent) return
+        lossAlertSent = true
+        try {
+            notificationManager.notify(ALERT_NOTIFICATION_ID, buildAlertNotification(alert.title, alert.text))
+            alertNotificationVisible = true
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Failed to post $alert notification", e)
+        }
+        try {
+            playAlertTone()
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Failed to play $alert tone", e)
+        }
+    }
+
+    private fun playMediaAlert() {
         requestAudioFocus()
         val mp = MediaPlayer.create(this, R.raw.upward_beep_chromatic_fifths, monitoringAudioAttributes, 0)
         if (mp != null) {
