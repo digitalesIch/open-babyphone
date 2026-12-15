@@ -1,6 +1,6 @@
 # ADR 0001: Off-screen loud-sound alert on the parent device
 
-- **Status:** Proposed (draft)
+- **Status:** Proposed
 - **Date:** 2026-12-15
 - **Issue:** https://github.com/digitalesIch/open-babyphone/issues/128 (Explore visual loud-sound indicators and lock-screen/off-screen parent alerts)
 - **Deciders:** Klara (tech lead, service/notification), Mira (detector), Jonas (accessibility), Peter (scope)
@@ -15,9 +15,17 @@ What is missing is the case the feature is actually for: the parent device is lo
 is off. In `ListenService.kt` the high-importance alert channel
 (`connection_lost_alert_channel`, with vibration pattern) is posted only for connection trouble
 (`ListenAlert.ConnectionLost`, `Interrupted`, `Stopped`, guarded by `lossAlertSent`) — never for
-loud audio. Loud sound never reaches a notification, the lock screen, or vibration. Upstream
-Child Monitor changes the waveform background colour above a volume threshold; our in-app state is
-already the equivalent. The regression is the off-screen path.
+loud audio. Loud sound never reaches a notification, the lock screen, or vibration.
+
+Upstream Child Monitor solves the problem differently (reviewed in `enguerrand/child-monitor`,
+`master`): its listen layout sets `android:keepScreenOn="true"` (`activity_listen.xml`), so the
+display never turns off while the listen screen is open, and `VolumeView.kt` repaints the whole
+background on every draw from the normalised value of the last frame — at the 0.3 floor dark blue
+`rgb(0,0,85)`, above 0.5 brightening toward white. Loud sound therefore makes the entire screen
+flash frame by frame. That works only while the app is in the foreground, the device is unlocked
+and on power, and the per-frame colour jump can exceed 3 Hz (WCAG 2.3.1). Our in-app state is the
+calmer equivalent (background mix up to 0.34 plus a "Loud sound" label). The regression versus
+Child Monitor is the off-screen path, not the colour.
 
 Two properties of the existing UI signal make it unsuitable for an alert, per Mira's review:
 
@@ -41,6 +49,23 @@ services, OEM power or lock-screen behaviour; those are checked on real devices.
 Add an **opt-in, default-off** off-screen alert for sustained loud sound on the parent device.
 Until the threshold has been measured on real devices (see "Devices & threshold"), the feature is
 shipped but the alert channel is not armed for anyone.
+
+### Considered alternative: night screen (Child Monitor-style)
+
+Child Monitor's actual mechanism is not an off-screen alert: it keeps the display on
+(`android:keepScreenOn="true"`) and repaints the full background from each decoded frame, dark blue
+at rest and bright toward white above the threshold. It gives the strongest visual wake effect, so
+it is recorded here as an **optional addition** to the notification, pending a product decision:
+
+- Costs: the display stays on all night (battery, heat, OLED burn-in on static areas); it only
+  works while the app is in the foreground and the device is unlocked, so it cannot replace the
+  notification path for a locked or screen-off phone.
+- Accessibility: frame-by-frame colour jumps can flash above 3 Hz and violate WCAG 2.3.1. Any
+  variant must reuse the detector's sustain window (2 s) and cooldown instead of per-frame changes,
+  stay calm (no pulsing), respect reduce-motion, and carry a text label — never colour alone.
+  Full-screen brightness in a dark room needs a dim idle colour rather than white.
+- If accepted, it gets its own follow-up issue and is not part of the notification MVP; the
+  opt-in stays separate from the alert switch and can be turned off quickly.
 
 ### Detector (Mira; pure Kotlin, no Android imports)
 
