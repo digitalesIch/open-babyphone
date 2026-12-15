@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -50,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
@@ -97,6 +99,12 @@ fun SettingsScreen(
     }
     var sensitivity by remember(initialSensitivity) {
         mutableStateOf(initialSensitivity ?: MicrophoneSensitivityPreferences.read(context))
+    }
+    var loudSoundAlertEnabled by remember {
+        mutableStateOf(LoudSoundAlertPreferences.readEnabled(context))
+    }
+    var loudSoundAlertVibration by remember {
+        mutableStateOf(LoudSoundAlertPreferences.readVibration(context))
     }
     var knownChildren by remember(initialKnownChildren, store) {
         mutableStateOf(
@@ -247,6 +255,40 @@ fun SettingsScreen(
                             modifier = Modifier.testTag("sensitivity_${option.preferenceValue}")
                         )
                     }
+                }
+
+                SettingsSection(
+                    title = stringResource(R.string.listen_alerts_title),
+                    helper = stringResource(R.string.listen_alerts_description)
+                ) {
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.loud_sound_alert_setting),
+                        description = stringResource(R.string.loud_sound_alert_setting_description),
+                        checked = loudSoundAlertEnabled,
+                        onCheckedChange = { enabled ->
+                            if (LoudSoundAlertPreferences.writeEnabled(context, enabled)) {
+                                loudSoundAlertEnabled = enabled
+                                if (!enabled && loudSoundAlertVibration) {
+                                    LoudSoundAlertPreferences.writeVibration(context, false)
+                                    loudSoundAlertVibration = false
+                                }
+                            }
+                        },
+                        switchTestTag = "loud_sound_alert_switch"
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = stringResource(R.string.loud_sound_vibration_setting),
+                        description = stringResource(R.string.loud_sound_vibration_setting_description),
+                        checked = loudSoundAlertEnabled && loudSoundAlertVibration,
+                        enabled = loudSoundAlertEnabled,
+                        onCheckedChange = { vibration ->
+                            if (LoudSoundAlertPreferences.writeVibration(context, vibration)) {
+                                loudSoundAlertVibration = vibration
+                            }
+                        },
+                        switchTestTag = "loud_sound_vibration_switch"
+                    )
                 }
 
                 SettingsSection(
@@ -528,6 +570,47 @@ private fun SettingsChoiceRow(
             text = title,
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.padding(start = Spacing.space8)
+        )
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    switchTestTag: String,
+    enabled: Boolean = true
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
+            .padding(vertical = Spacing.space4)
+            .testTag(switchTestTag),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            enabled = enabled
         )
     }
 }
