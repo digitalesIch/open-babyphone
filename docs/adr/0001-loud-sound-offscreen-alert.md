@@ -1,0 +1,159 @@
+# ADR 0001: Off-screen loud-sound alert on the parent device
+
+- **Status:** Proposed (draft)
+- **Date:** 2026-12-15
+- **Issue:** #128 (Explore visual loud-sound indicators and lock-screen/off-screen parent alerts)
+- **Deciders:** Klara (tech lead, service/notification), Mira (detector), Jonas (accessibility), Peter (scope)
+
+## Context
+
+Open Babyphone already shows loud sound in the parent listen screen: `AudioSignalState.LoudSound`
+in `ListenScreen.kt` is driven by `rollingLoudness()` over `VolumeHistory` / `VolumeStatistics`
+with a threshold of `0.56`, and a screenshot baseline `listenLoudDark` exists.
+
+What is missing is the case the feature is actually for: the parent device is locked or the screen
+is off. In `ListenService.kt` the high-importance alert channel
+(`connection_lost_alert_channel`, with vibration pattern) is only posted for connection loss
+(`lossAlertSent`). Loud audio never reaches a notification, the lock screen, or vibration. Upstream
+Child Monitor changes the waveform background colour above a volume threshold; our in-app state is
+already the equivalent. The regression is the off-screen path.
+
+Two properties of the existing UI signal make it unsuitable for an alert, per Mira's review:
+
+1. `rollingLoudness()` averages 48 frames of 20 ms (~0.96 s) with a 0.65 mean / 0.35 peak mix.
+   That is shorter than any sensible sustain window.
+2. The 0.56 threshold is **relative**: `VolumeStatistics` normalises every frame against
+   `maxVolume`, which decays by 0.9999 per frame (half-life ~139 s) with a floor of 0.25. "Loud"
+   therefore means ">= ~75 % of the RMS amplitude of the loudest frame of the last ~2–3 minutes".
+   After a very loud event a softer cry can fall below the threshold (self-masking), and in a very
+   quiet room a level just above the floor can read as loud (false alarm). For an overnight alarm
+   on a locked device both are worse than for a visual indicator.
+
+Constraints (from `AGENTS.md` and project policy): local-only, no cloud/accounts/analytics, English
+strings in resources, `minSdk 30`, `targetSdk 34`, must not rely on device-specific lock-screen
+behaviour, must preserve overnight battery life, must stay accessible for colour-blind users and
+users sensitive to motion/flashing. Emulator runs are not evidence for notifications, foreground
+services, OEM power or lock-screen behaviour; those are checked on real devices.
+
+## Decision
+
+Add an **opt-in, default-off** off-screen alert for sustained loud sound on the parent device.
+Until the threshold has been measured on real devices (see "Devices & threshold"), the feature is
+shipped but the alert channel is not armed for anyone.
+
+### Detector (Mira; pure Kotlin, no Android imports)
+
+- Input: **absolute** frame level in **dBFS RMS**, computed from the received, decoded PCM
+  (`AudioCodecDefines.CODEC.decode(...)` result in the `ListenService` playback loop, i.e. what the
+  alert path actually hears). Concealment frames (`!realFrame`) are excluded from detection.
+  The metric is independent of `VolumeStatistics` / `rollingLoudness`; the UI indicator keeps its
+  existing behaviour.
+- State machine: `Idle -> Loud (sustain >= 2 s) -> Alerted (emit once) -> Cooldown (30 s)`.
+  Re-arming requires the level to drop below the threshold (hysteresis) after the cooldown. No
+  repeated alerts per cooldown window; a second sustained loud event after re-arming alerts again.
+- Hysteresis band: separate release threshold below the trigger threshold to prevent chattering at
+  the boundary.
+- Delivered as a pure function/class (timestamped frames in, states out) with replay tests built
+  from synthetic fixtures (noise/sine bursts at defined dBFS). Unit tests must not need audio
+  hardware.
+
+### Service and notification (Klara)
+
+- `ListenService` feeds the detector from the decoded frame path and posts on a **separate**
+  notification channel "Loud sound" (distinct from `connection_lost_alert_channel`):
+  `IMPORTANCE_DEFAULT`, **no default sound**, `VISIBILITY_PUBLIC` so the text shows on the lock
+  screen where the user allows it, silent ongoing update while the condition holds.
+- Optional vibration **per opt-in** (see accessibility: deaf/hard-of-hearing parents need the
+  haptic channel). Default off.
+- **No** `USE_FULL_SCREEN_INTENT`, **no** screen wake, **no** activity launch. Both are unreliable
+  across OEM lock screens and policies (Android 14+ restricts full-screen intents to calling/alarm
+  apps); not waking the screen also avoids stealing focus at night.
+- The alert is cleared when the loud condition ends and when the listen session ends.
+- Settings: one switch, default off, placed with the existing listen settings; strings via
+  resources. The foreground notification itself stays the session indicator; the loud state is an
+  additional alert notification rather than a re-purposing of the ongoing one, so silence during a
+  loud event remains distinguishable from "no audio".
+- Permissions already present in the manifest: `POST_NOTIFICATIONS`, `VIBRATE`,
+  `FOREGROUND_SERVICE_MEDIA_PLAYBACK`. No new permission is requested for the MVP.
+
+### Accessibility requirements (Jonas; WCAG 2.2 AA)
+
+Moved verbatim from the review comment; the UI PR is checked against these with screenshot and
+contrast evidence.
+
+1. **Not colour alone** (1.4.1): every loud state carries a text label (plain language: "Quiet" /
+   "Loud" / "Very loud") and/or a shape/symbol. Waveform height alone is not a sufficient
+   distinction.
+2. **Contrast** (1.4.3 / 1.4.11): indicator text >= 4.5:1, state surface >= 3:1 against the
+   background. No red/green pair without a label (deuteranopia) — the label carries the meaning.
+3. **No flashing** (2.3.1): no blinking/pulsing state surfaces above 3 Hz; calm colour/label
+   change instead of a pulse.
+4. **Reduce motion**: with animations disabled (Android animation scale 0 / "Remove animations",
+   Compose `LocalMotionDurationScale`) the state stays statically readable. No state may be
+   conveyed by animation alone.
+5. **Screen reader**: the notification text names the state in words ("Loud sound detected"), not
+   icon-only; channel name and texts from string resources (i18n); no repeated accessibility
+   announcements — state lives in the notification.
+6. **Vibration** opt-in as decided, but kept: deaf/hard-of-hearing parents need the visual/haptic
+   channel; respect system settings.
+7. **Controls** (pause/mute alert) >= 48 dp touch targets, reachable by keyboard/switch access,
+   visible focus.
+8. **No full-screen intent / no wake** (decision above) is also the accessible choice: no focus
+   theft at night.
+
+## Devices & threshold (Mira; provisional — not a medical claim)
+
+The threshold must not be guessed. Initial value is explicitly **provisional**; the feature is
+opt-in and default off until the measurement series exists, so the channel is not armed for anyone.
+
+Why measurement is required: `AudioIo.kt` opens `MediaRecorder.AudioSource.MIC` without
+`NoiseSuppressor`/`AutomaticGainControl` calls, and the stream is G.711 µ-law at 8 kHz. Mic gain
+and vendor DSP differ per device, so dBFS values are **not transferable between devices**. The
+block needs either a per-device-class curve or a deliberately conservative start value.
+
+Measurement plan:
+
+- Measurement point: the **received, decoded PCM** (what the alert path sees), not the raw signal on
+  the child device.
+- Quantities: p50/p95/p99 of frame-RMS dBFS, sustain duration, time to trigger.
+- Scenarios: night quiet with breathing/rustling, crying, screaming at 1 m and 3 m; targets
+  >= 95 % detection at 2 s sustain and <= 1 false alarm per night.
+- Privacy: unit-test fixtures are synthetic (noise/sine bursts at defined dBFS); the measurement
+  series yields only aggregated statistics, no audio and no level logs.
+- State boundaries from the series feed the UI labels ("Loud"/"Very loud"); starting values are
+  provisional and must not be presented as a medical statement.
+
+| Level | Provisional frame-RMS threshold (dBFS) | State / label |
+|---|---|---|
+| Quiet | < placeholder | Quiet |
+| Loud | >= placeholder (start value, provisional) | Loud / "Loud sound detected" |
+| Very loud | >= placeholder | Very loud |
+
+**Open blocker:** which device (model + Android version) is available as the child device for the
+measurement series? Without hardware this section stays a placeholder and the channel stays off.
+
+## Consequences
+
+- Positive: closes the off-screen regression without depending on OEM lock-screen behaviour; no
+  cloud, no storage (level state in memory only), trivial DSGVO surface; reuses existing
+  permissions; detector is testable without hardware; UI indicator unchanged.
+- Negative: the alert is best-effort — lock-screen display depends on the user's notification
+  settings and DND; we do not wake the screen, so a phone lying face down or in DND may stay quiet.
+  This limitation belongs in the user guide (follow-up issue).
+- Risk: threshold calibration is the hard part; until the series exists the feature is off, which
+  is intentional. Wrong start values would cause false-alarm fatigue or missed events.
+- Rollback: the feature is a single settings switch plus one channel; disabling the switch and
+  cancelling the notification restores today's behaviour. Removing the channel deletes it for
+  existing installs, which is acceptable while the channel is unreleased.
+
+## Follow-up issues
+
+1. Detector implementation + replay tests (Mira): absolute dBFS state machine, sustain 2 s,
+   30 s cooldown, re-arm below threshold; pure Kotlin.
+2. Service/notification wiring + settings switch (Klara): feed decoded frames, separate
+   "Loud sound" channel, opt-in vibration, clear on session end.
+3. Measurement series "Devices & threshold" (Mira): real child device, per-device curve, fill the
+   table above, derive provisional start values.
+4. Accessibility verification of the UI states (Jonas): labels, contrast, reduce motion,
+   screenshot baseline; check against the list above.
+5. User-guide note on lock-screen/DND limits (docs).
