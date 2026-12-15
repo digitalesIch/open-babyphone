@@ -53,15 +53,17 @@ class ListenServiceLoudSoundAlertTest {
         )
         assertNotNull("Silent loud-sound channel must exist", silent)
         assertNotNull("Vibrating loud-sound channel must exist", vibrate)
-        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, silent!!.importance)
-        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, vibrate!!.importance)
-        assertNull("Loud-sound channel must not play a sound", silent.sound)
-        assertNull("Vibrating loud-sound channel must not play a sound", vibrate.sound)
-        assertFalse(silent.shouldVibrate())
-        assertTrue(vibrate.shouldVibrate())
-        assertNotNull(vibrate.vibrationPattern)
-        assertEquals(Notification.VISIBILITY_PUBLIC, silent.lockscreenVisibility)
-        assertEquals(Notification.VISIBILITY_PUBLIC, vibrate.lockscreenVisibility)
+        val silentChannel = silent!!
+        val vibrateChannel = vibrate!!
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, silentChannel.importance)
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, vibrateChannel.importance)
+        assertNull("Loud-sound channel must not play a sound", silentChannel.sound)
+        assertNull("Vibrating loud-sound channel must not play a sound", vibrateChannel.sound)
+        assertFalse(silentChannel.shouldVibrate())
+        assertTrue(vibrateChannel.shouldVibrate())
+        assertNotNull(vibrateChannel.vibrationPattern)
+        assertEquals(Notification.VISIBILITY_PUBLIC, silentChannel.lockscreenVisibility)
+        assertEquals(Notification.VISIBILITY_PUBLIC, vibrateChannel.lockscreenVisibility)
         assertNotNull(
             "Connection alert channel stays separate",
             notificationManager.getNotificationChannel(ListenService.ALERT_CHANNEL_ID)
