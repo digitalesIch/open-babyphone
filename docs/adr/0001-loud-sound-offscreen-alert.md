@@ -13,8 +13,9 @@ with a threshold of `0.56`, and a screenshot baseline `listenLoudDark` exists.
 
 What is missing is the case the feature is actually for: the parent device is locked or the screen
 is off. In `ListenService.kt` the high-importance alert channel
-(`connection_lost_alert_channel`, with vibration pattern) is only posted for connection loss
-(`lossAlertSent`). Loud audio never reaches a notification, the lock screen, or vibration. Upstream
+(`connection_lost_alert_channel`, with vibration pattern) is posted only for connection trouble
+(`ListenAlert.ConnectionLost`, `Interrupted`, `Stopped`, guarded by `lossAlertSent`) — never for
+loud audio. Loud sound never reaches a notification, the lock screen, or vibration. Upstream
 Child Monitor changes the waveform background colour above a volume threshold; our in-app state is
 already the equivalent. The regression is the off-screen path.
 
@@ -110,7 +111,7 @@ contrast evidence.
 8. **No full-screen intent / no wake** (decision above) is also the accessible choice: no focus
    theft at night.
 
-## Devices & threshold (Mira; provisional — not a medical claim)
+## Devices & threshold (Mira; provisional values)
 
 The threshold must not be guessed. Initial value is explicitly **provisional**; the feature is
 opt-in and default off until the measurement series exists, so the channel is not armed for anyone.
@@ -130,7 +131,9 @@ Measurement plan:
 - Privacy: unit-test fixtures are synthetic (noise/sine bursts at defined dBFS); the measurement
   series yields only aggregated statistics, no audio and no level logs.
 - State boundaries from the series feed the UI labels ("Loud"/"Very loud"); starting values are
-  provisional and must not be presented as a medical statement.
+  provisional. Labels and documentation must not claim health or prevention benefits: as the
+  README and user guide put it, Open Babyphone is "not a medical or safety-certified device and is
+  not a replacement for responsible supervision".
 
 | Level | Provisional frame-RMS threshold (dBFS) | State / label |
 |---|---|---|
