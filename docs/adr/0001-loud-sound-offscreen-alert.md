@@ -64,13 +64,21 @@ shipped but the alert channel is not armed for anyone.
   `IMPORTANCE_DEFAULT`, **no default sound**, `VISIBILITY_PUBLIC` so the text shows on the lock
   screen where the user allows it, silent ongoing update while the condition holds.
 - Optional vibration **per opt-in** (see accessibility: deaf/hard-of-hearing parents need the
-  haptic channel). Default off.
+  haptic channel). Default off. On API 26+ `setVibrate()` on the builder is ignored: the channel's
+  `enableVibration` is authoritative and cannot be changed by the app once the channel exists.
+  Therefore two channels are created up front — `loud_sound` (vibration off, the default) and
+  `loud_sound_vibrate` (vibration on) — and the settings switch selects which one the alert is
+  posted to. Neither channel is deleted or mutated after creation, and the user's system
+  notification settings for the channel still override both. `setSilent(true)` is not used as the
+  off-switch because it would also suppress the heads-up presentation.
 - **No** `USE_FULL_SCREEN_INTENT`, **no** screen wake, **no** activity launch. Both are unreliable
   across OEM lock screens and policies (Android 14+ restricts full-screen intents to calling/alarm
   apps); not waking the screen also avoids stealing focus at night.
 - The alert is cleared when the loud condition ends and when the listen session ends.
 - Settings: one switch, default off, placed with the existing listen settings; strings via
-  resources. The foreground notification itself stays the session indicator; the loud state is an
+  resources. The switch has a visible text label ("Alerts while the screen is off") and a
+  plain-language description, announced by TalkBack/Switch Access — never an unlabelled,
+  colour-only switch. The foreground notification itself stays the session indicator; the loud state is an
   additional alert notification rather than a re-purposing of the ongoing one, so silence during a
   loud event remains distinguishable from "no audio".
 - Permissions already present in the manifest: `POST_NOTIFICATIONS`, `VIBRATE`,
@@ -143,9 +151,9 @@ measurement series? Without hardware this section stays a placeholder and the ch
   This limitation belongs in the user guide (follow-up issue).
 - Risk: threshold calibration is the hard part; until the series exists the feature is off, which
   is intentional. Wrong start values would cause false-alarm fatigue or missed events.
-- Rollback: the feature is a single settings switch plus one channel; disabling the switch and
-  cancelling the notification restores today's behaviour. Removing the channel deletes it for
-  existing installs, which is acceptable while the channel is unreleased.
+- Rollback: the feature is a single settings switch plus the alert notification; disabling the
+  switch and cancelling the notification restores today's behaviour. Removing the channels deletes
+  them for existing installs, which is acceptable while the channels are unreleased.
 
 ## Follow-up issues
 
