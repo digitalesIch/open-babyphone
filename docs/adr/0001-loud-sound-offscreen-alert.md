@@ -2,7 +2,7 @@
 
 - **Status:** Proposed (draft)
 - **Date:** 2026-12-15
-- **Issue:** #128 (Explore visual loud-sound indicators and lock-screen/off-screen parent alerts)
+- **Issue:** https://github.com/digitalesIch/open-babyphone/issues/128 (Explore visual loud-sound indicators and lock-screen/off-screen parent alerts)
 - **Deciders:** Klara (tech lead, service/notification), Mira (detector), Jonas (accessibility), Peter (scope)
 
 ## Context
@@ -78,7 +78,8 @@ shipped but the alert channel is not armed for anyone.
 
 ### Accessibility requirements (Jonas; WCAG 2.2 AA)
 
-Moved verbatim from the review comment; the UI PR is checked against these with screenshot and
+Carried over from Jonas's review comment (German originals; labels rendered in the project's
+English strings, criteria unchanged). The UI PR is checked against these with screenshot and
 contrast evidence.
 
 1. **Not colour alone** (1.4.1): every loud state carries a text label (plain language: "Quiet" /
@@ -148,12 +149,21 @@ measurement series? Without hardware this section stays a placeholder and the ch
 
 ## Follow-up issues
 
+Filed in the fork, because issues on this repository are read-only for the working account
+(`permissions.push=false`, `triage=false`). Each references this repository's #128. Re-file or
+transfer them here once write access exists.
+
 1. Detector implementation + replay tests (Mira): absolute dBFS state machine, sustain 2 s,
-   30 s cooldown, re-arm below threshold; pure Kotlin.
+   30 s cooldown, re-arm below threshold; pure Kotlin —
+   https://github.com/diegokhorinis/open-babyphone/issues/1
 2. Service/notification wiring + settings switch (Klara): feed decoded frames, separate
-   "Loud sound" channel, opt-in vibration, clear on session end.
+   "Loud sound" channel, opt-in vibration, clear on session end —
+   https://github.com/diegokhorinis/open-babyphone/issues/2
 3. Measurement series "Devices & threshold" (Mira): real child device, per-device curve, fill the
-   table above, derive provisional start values.
+   table above, derive provisional start values —
+   https://github.com/diegokhorinis/open-babyphone/issues/3
 4. Accessibility verification of the UI states (Jonas): labels, contrast, reduce motion,
-   screenshot baseline; check against the list above.
-5. User-guide note on lock-screen/DND limits (docs).
+   screenshot baseline; check against the list above —
+   https://github.com/diegokhorinis/open-babyphone/issues/4
+5. User-guide note on lock-screen/DND limits (docs) —
+   https://github.com/diegokhorinis/open-babyphone/issues/5
