@@ -1,8 +1,8 @@
 # ADR 0001: Making the first sound noticeable on the parent device
 
 - **Status:** Proposed
-- **Date:** 2026-12-15 (revised the same day after the maintainer's product direction in
-  https://github.com/digitalesIch/open-babyphone/issues/128#issuecomment-7765051417)
+- **Date:** 2026-12-15, revised 2026-12-16 after the maintainer's product direction in
+  https://github.com/digitalesIch/open-babyphone/issues/128#issuecomment-7765051417
 - **Issue:** https://github.com/digitalesIch/open-babyphone/issues/128 (Explore visual loud-sound indicators and lock-screen/off-screen parent alerts)
 - **Deciders:** Klara (tech lead, service/notification), Mira (detector), Jonas (accessibility), Peter (scope)
 
@@ -85,36 +85,44 @@ Two separate paths with different detectors and different timing.
     threshold. No animation on top of the envelope: the envelope is the smoothing; draw E directly.
   - Label "Loud sound" from E ≥ 0.30, back below 0.20. "No recent audio" gets its own dimmed
     surface (`#141A28`, 8.11:1) and never reads as quiet.
-- **Acceptance** is the maintainer's field test: phone off to one side in a dim room, short
-  whimper, pause, another one-second whimper within 30 s — both noticeable without reading the
-  screen; a steady sound stays steady; rapid bursts do not flicker; the screen settles when the
-  room goes quiet.
+- **Acceptance (maintainer's field test, quoted verbatim from
+  https://github.com/digitalesIch/open-babyphone/issues/128#issuecomment-7765051417):**
+
+  > **Practical acceptance check:** Place the parent phone off to one side in a dim room. Try a
+  > short whimper, a pause, then another one-second whimper within 30 seconds. Can you notice both
+  > without reading the screen? Check that a steady sound stays steady, rapid bursts do not
+  > flicker, and the screen settles when the room goes quiet. Compare against the current Listen
+  > screen on the same phones and volume settings.
+
+  Both whimpers must be noticeable without looking at the screen; that is the pass criterion.
 
 ### Optional follow-up: alert when locked or screen-off
 
-The design from the earlier draft stands for this path only; nothing here is required for live
-feedback. It is opt-in and default off, and the channels stay unarmed until the threshold is
-measured on a real device.
+**Separate, optional follow-up — not a prerequisite for the live screen.** The design sketch from
+the earlier draft stands for this path only. It is opt-in and default off, and the channels stay
+unarmed until the threshold is measured on a real device. **The 2 s sustain and 30 s cooldown are
+notification policy for this path only; they do not apply to live feedback on the visible screen.**
 
 - **Detector (Mira).** Absolute frame RMS in dBFS from the received, decoded PCM
   (`AudioCodecDefines.CODEC.decode(...)` in the `ListenService` playback loop); concealment frames
   (`!realFrame`) excluded. State machine `Idle -> Loud (sustain >= 2 s) -> Alerted (emit once) ->
-  Cooldown (30 s)`, re-armed when the level drops below a release threshold. Pure function with
-  replay tests from synthetic fixtures. 2 s / 30 s belong **only** to this path.
+  Cooldown (30 s)`, re-armed when the level drops below a release threshold. Pure function,
+  independent of the live visual feedback and of audio playback, with replay tests from synthetic
+  fixtures.
 - **Notification (Klara).** Separate channels from `connection_lost_alert_channel`:
   `IMPORTANCE_DEFAULT`, no default sound, `VISIBILITY_PUBLIC`, silent update while the condition
-  holds. Vibration per opt-in: on API 26+ `setVibrate()` on the builder is ignored, the channel's
-  `enableVibration` is authoritative and cannot be changed by the app once created — so two
-  channels are created up front, `loud_sound` (off, default) and `loud_sound_vibrate` (on), and the
-  switch selects the channel. Neither channel is mutated or deleted; system settings still win.
-  `setSilent(true)` is not the off-switch because it also suppresses heads-up.
-- **No** `USE_FULL_SCREEN_INTENT`, **no** screen wake, **no** activity launch: unreliable across
-  OEM lock screens and restricted for non-calling apps on Android 14+; also avoids focus theft at
-  night. Alert cleared when the condition ends and when the session ends.
-- **Settings:** one switch, default off, with visible text label ("Alerts while the screen is off")
-  and plain-language description, announced by TalkBack/Switch Access — never an unlabelled,
-  colour-only switch. Strings from resources. (Replaces the `listenLoudDark`-style in-app state
-  only for this path; the live screen is the default view.)
+  holds. Vibration per opt-in: on API 26+ the channel's `enableVibration` is authoritative and
+  cannot be changed once created, so two channels are created up front, `loud_sound` (default) and
+  `loud_sound_vibrate`, and the switch selects the channel; neither is mutated or deleted, system
+  settings still win. **No** `USE_FULL_SCREEN_INTENT`, **no** screen wake, **no** activity launch.
+  Alert cleared when the condition ends and when the session ends.
+- **Settings:** switches default off, with a visible text label and plain-language description,
+  announced by TalkBack/Switch Access — never an unlabelled, colour-only switch. **Hidden or
+  disabled while `LoudSoundAlertThresholds.current()` returns `null`**, so a parent cannot enable
+  alerts and vibration and receive neither. The label must match actual behaviour: the setting
+  says screen-off, so the service must check screen/lock state (or the label must change), and
+  the behaviour must be verified on a real phone with the screen on, locked and off, including
+  notification restrictions, before it is enabled.
 - **Permissions** already declared: `POST_NOTIFICATIONS`, `VIBRATE`,
   `FOREGROUND_SERVICE_MEDIA_PLAYBACK`. No new permission.
 
