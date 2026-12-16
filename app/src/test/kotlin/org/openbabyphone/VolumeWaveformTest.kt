@@ -6,17 +6,6 @@ import org.junit.Test
 class VolumeWaveformTest {
 
     @Test
-    fun `rollingLoudness returns zero for empty history`() {
-        assertEquals(0f, rollingLoudness(floatArrayOf(), 1.0f), 0.001f)
-    }
-
-    @Test
-    fun `rollingLoudness handles single sample without crash`() {
-        val result = rollingLoudness(floatArrayOf(0.5f), 1.0f)
-        assertEquals(0.5f, result, 0.001f)
-    }
-
-    @Test
     fun `waveformSamples returns requested empty shape`() {
         assertEquals(5, waveformSamples(floatArrayOf(), 1.0f, 5).size)
         waveformSamples(floatArrayOf(), 1.0f, 5).forEach {
@@ -59,48 +48,89 @@ class VolumeWaveformTest {
 
     @Test
     fun `audioSignalState returns no recent audio when history is empty`() {
-        assertEquals(AudioSignalState.NoRecentAudio, audioSignalState(floatArrayOf(), 1.0f, 0L, 1000L))
+        assertEquals(
+            AudioSignalState.NoRecentAudio,
+            audioSignalState(0f, hasAudioHistory = false, 1000L, 2000L)
+        )
     }
 
     @Test
     fun `audioSignalState returns no recent audio when frames are stale`() {
-        assertEquals(AudioSignalState.NoRecentAudio, audioSignalState(floatArrayOf(0.3f), 1.0f, 1000L, 4000L))
+        assertEquals(
+            AudioSignalState.NoRecentAudio,
+            audioSignalState(0f, hasAudioHistory = true, 1000L, 4000L)
+        )
     }
 
     @Test
-    fun `audioSignalState returns quiet for fresh silent frames`() {
-        assertEquals(AudioSignalState.Quiet, audioSignalState(floatArrayOf(0f, 0f), 1.0f, 1000L, 2000L))
+    fun `audioSignalState returns quiet for fresh frames without a cue level`() {
+        assertEquals(
+            AudioSignalState.Quiet,
+            audioSignalState(0f, hasAudioHistory = true, 1000L, 2000L)
+        )
     }
 
     @Test
-    fun `audioSignalState returns sound detected for recent sound`() {
+    fun `audioSignalState returns sound detected for a small cue level`() {
         assertEquals(
             AudioSignalState.SoundDetected,
-            audioSignalState(floatArrayOf(0.1f, 0.2f), 1.0f, 1000L, 2000L)
+            audioSignalState(0.21f, hasAudioHistory = true, 1000L, 2000L)
         )
     }
 
     @Test
-    fun `audioSignalState returns loud sound for recent loud frames`() {
-        assertEquals(AudioSignalState.LoudSound, audioSignalState(floatArrayOf(0.8f, 0.9f), 1.0f, 1000L, 2000L))
+    fun `audioSignalState returns loud sound from the loud cue level`() {
+        assertEquals(
+            AudioSignalState.LoudSound,
+            audioSignalState(0.9f, hasAudioHistory = true, 1000L, 2000L)
+        )
     }
 
     @Test
-    fun `audioSignalBackgroundMix scales loudness and clamps`() {
+    fun `audioSignalState keeps loud sound latched until the release level`() {
         assertEquals(
-            audioSignalBackgroundMix(AudioSignalState.NoRecentAudio, 1f),
-            audioSignalBackgroundMix(AudioSignalState.NoRecentAudio, 0f),
-            0.001f
+            AudioSignalState.LoudSound,
+            audioSignalState(
+                cueLevel = 0.25f,
+                hasAudioHistory = true,
+                lastAudioUpdateAtMillis = 1000L,
+                nowMillis = 2000L,
+                loudLatched = false
+            )
         )
         assertEquals(
-            audioSignalBackgroundMix(AudioSignalState.Quiet, 0.56f),
-            audioSignalBackgroundMix(AudioSignalState.LoudSound, 0.56f),
-            0.001f
+            AudioSignalState.LoudSound,
+            audioSignalState(
+                cueLevel = 0.25f,
+                hasAudioHistory = true,
+                lastAudioUpdateAtMillis = 1000L,
+                nowMillis = 2000L,
+                loudLatched = true
+            )
         )
         assertEquals(
-            audioSignalBackgroundMix(AudioSignalState.LoudSound, 2f),
-            audioSignalBackgroundMix(AudioSignalState.LoudSound, 1f),
-            0.001f
+            AudioSignalState.SoundDetected,
+            audioSignalState(
+                cueLevel = 0.19f,
+                hasAudioHistory = true,
+                lastAudioUpdateAtMillis = 1000L,
+                nowMillis = 2000L,
+                loudLatched = true
+            )
+        )
+    }
+
+    @Test
+    fun `audioSignalState never shows loud or quiet when audio is stale`() {
+        assertEquals(
+            AudioSignalState.NoRecentAudio,
+            audioSignalState(
+                cueLevel = 1f,
+                hasAudioHistory = true,
+                lastAudioUpdateAtMillis = 1000L,
+                nowMillis = 4000L,
+                loudLatched = true
+            )
         )
     }
 }

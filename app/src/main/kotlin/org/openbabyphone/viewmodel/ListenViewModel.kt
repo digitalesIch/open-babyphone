@@ -35,6 +35,7 @@ data class ListenUiState(
     val volumeHistory: FloatArray = floatArrayOf(),
     val volumeNorm: Float = 1.0f,
     val lastAudioUpdateAtMillis: Long = 0L,
+    val liveCueLevel: Float = 0f,
     val isMuted: Boolean = false
 )
 
@@ -47,12 +48,16 @@ class ListenViewModel(application: Application) : AndroidViewModel(application) 
         _volumeHistory,
         _volumeNorm,
         _lastAudioUpdateAtMillis,
-        ListenServiceRepository.muted,
+        combine(
+            ListenServiceRepository.muted,
+            ListenServiceRepository.liveCueLevel
+        ) { muted, liveCueLevel -> muted to liveCueLevel },
         combine(
             ListenServiceRepository.childDeviceName,
             ListenServiceRepository.sessionState
         ) { name, state -> name to state }
-    ) { volumeHistory, volumeNorm, lastAudioUpdateAtMillis, muted, repoInfo ->
+    ) { volumeHistory, volumeNorm, lastAudioUpdateAtMillis, mutedAndCue, repoInfo ->
+        val (muted, liveCueLevel) = mutedAndCue
         val (name, sessionState) = repoInfo
         ListenUiState(
             childDeviceName = name,
@@ -61,6 +66,7 @@ class ListenViewModel(application: Application) : AndroidViewModel(application) 
             volumeHistory = volumeHistory,
             volumeNorm = volumeNorm,
             lastAudioUpdateAtMillis = lastAudioUpdateAtMillis,
+            liveCueLevel = liveCueLevel,
             isMuted = muted
         )
     }.stateIn(

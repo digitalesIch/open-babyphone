@@ -8,6 +8,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
@@ -93,6 +95,9 @@ private val AppShapes = Shapes(
 
 private val AppTypography = Typography()
 
+/** Whether the active [QuietEngineTheme] is rendering dark colours. */
+val LocalAppDarkTheme = compositionLocalOf { false }
+
 @Composable
 fun QuietEngineTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -109,10 +114,12 @@ fun QuietEngineTheme(
         else -> LightColorScheme
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = AppTypography,
-        shapes = AppShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalAppDarkTheme provides darkTheme) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = AppTypography,
+            shapes = AppShapes,
+            content = content
+        )
+    }
 }

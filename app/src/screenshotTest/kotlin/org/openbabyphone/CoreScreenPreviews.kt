@@ -195,9 +195,57 @@ fun listenConnecting() = ListenPreview(ListenSessionState.Connecting)
 fun listenQuiet() = ListenPreview(ListenSessionState.Listening, quietAudioHistory())
 
 @PreviewTest
+@Preview(name = "dark", widthDp = 360, heightDp = 720, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun listenQuietDark() = ListenPreview(ListenSessionState.Listening, quietAudioHistory(), true)
+
+@PreviewTest
+@Preview(widthDp = 360, heightDp = 720)
+@Composable
+fun listenCueAt30Light() =
+    ListenPreview(ListenSessionState.Listening, quietAudioHistory(), cueLevel = 0.3f)
+
+@PreviewTest
+@Preview(widthDp = 360, heightDp = 720)
+@Composable
+fun listenCueAt60Light() =
+    ListenPreview(ListenSessionState.Listening, loudAudioHistory(), cueLevel = 0.6f)
+
+@PreviewTest
+@Preview(widthDp = 360, heightDp = 720)
+@Composable
+fun listenCueAt100Light() =
+    ListenPreview(ListenSessionState.Listening, loudAudioHistory(), cueLevel = 1f)
+
+@PreviewTest
+@Preview(name = "dark", widthDp = 360, heightDp = 720, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun listenCueAt30Dark() =
+    ListenPreview(ListenSessionState.Listening, quietAudioHistory(), true, cueLevel = 0.3f)
+
+@PreviewTest
+@Preview(name = "dark", widthDp = 360, heightDp = 720, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun listenCueAt60Dark() =
+    ListenPreview(ListenSessionState.Listening, loudAudioHistory(), true, cueLevel = 0.6f)
+
+@PreviewTest
 @Preview(widthDp = 360, heightDp = 720, uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
-fun listenLoudDark() = ListenPreview(ListenSessionState.Listening, loudAudioHistory(), true)
+fun listenLoudDark() =
+    ListenPreview(ListenSessionState.Listening, loudAudioHistory(), true, cueLevel = 1f)
+
+@PreviewTest
+@Preview(widthDp = 360, heightDp = 720)
+@Composable
+fun listenNoRecentAudioLight() =
+    ListenPreview(ListenSessionState.Listening, quietAudioHistory(), stale = true)
+
+@PreviewTest
+@Preview(widthDp = 360, heightDp = 720, uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+fun listenNoRecentAudioDark() =
+    ListenPreview(ListenSessionState.Listening, quietAudioHistory(), true, stale = true)
 
 @PreviewTest
 @Preview(widthDp = 360, heightDp = 720)
@@ -330,7 +378,9 @@ private fun ParentPreview(state: DiscoverUiState) {
 private fun ListenPreview(
     sessionState: ListenSessionState,
     volume: FloatArray = floatArrayOf(),
-    darkTheme: Boolean = false
+    darkTheme: Boolean = false,
+    cueLevel: Float = 0f,
+    stale: Boolean = false
 ) {
     val resources = LocalContext.current.resources
     val now = 5_000L
@@ -341,7 +391,11 @@ private fun ListenPreview(
                 sessionState = sessionState,
                 presentation = listenPresentation(resources, sessionState),
                 volumeHistory = volume,
-                lastAudioUpdateAtMillis = if (volume.isEmpty()) 0L else 4_000L
+                lastAudioUpdateAtMillis = when {
+                    volume.isEmpty() || stale -> 1_000L
+                    else -> 4_000L
+                },
+                liveCueLevel = cueLevel
             ),
             childName = "Nursery",
             nowMillis = now,
