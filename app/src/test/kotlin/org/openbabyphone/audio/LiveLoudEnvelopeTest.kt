@@ -120,10 +120,37 @@ class LiveLoudEnvelopeTest {
     }
 
     @Test
-    fun sessionStartingInLoudRoomDoesNotTrigger() {
+    fun streamStartingLoudWithoutQuietLeadInCuesPromptly() {
         val replay = Replay(LiveLoudEnvelope())
-        replay.seconds(loudDbfs, 60)
-        assertEquals(0f, replay.values.max(), 0.0001f)
+        replay.frames(loudDbfs, 10)
+        assertTrue(
+            "a loud stream from frame one must cue within 200 ms, was " + replay.last,
+            replay.last >= 0.5f
+        )
+        replay.seconds(loudDbfs, 5)
+        assertTrue(
+            "the sustained cue must stay visible, was " + replay.last,
+            replay.last >= 0.7f
+        )
+    }
+
+    @Test
+    fun reconnectDuringLoudSoundCuesAgain() {
+        val envelope = LiveLoudEnvelope()
+        val first = Replay(envelope)
+        first.seconds(loudDbfs, 2)
+        assertTrue("first connection must cue, was " + first.last, first.last >= 0.7f)
+
+        // streamAudio() starts a fresh envelope on every connection.
+        envelope.reset()
+        val second = Replay(envelope)
+        second.frames(loudDbfs, 10)
+        assertTrue(
+            "reconnect mid-cry must cue again within 200 ms, was " + second.last,
+            second.last >= 0.5f
+        )
+        second.seconds(loudDbfs, 2)
+        assertTrue("reconnected cue must stay visible, was " + second.last, second.last >= 0.7f)
     }
 
     @Test
@@ -141,7 +168,57 @@ class LiveLoudEnvelopeTest {
         replay.seconds(quietDbfs, 5)
         replay.seconds(loudDbfs, 60)
         assertTrue("background must stay near the quiet floor, was " + envelope.background, envelope.background < -55f)
-        assertTrue("envelope must stay bright", replay.last >= 0.95f)
+        assertTrue(
+            "sustained cry must stay visibly bright instead of being learned as background, was " + replay.last,
+            replay.last >= 0.70f
+        )
+    }
+
+    @Test
+    fun sustainedFanLeavesHeadroomForNextWhimper() {
+        val fanDbfs = -48f
+        val louderDbfs = -42f
+        val replay = Replay(LiveLoudEnvelope())
+        replay.seconds(quietDbfs, 5)
+        replay.seconds(fanDbfs, 20)
+        val fanBaseline = replay.last
+        assertTrue(
+            "a sustained fan must stay visible but leave headroom, was " + fanBaseline,
+            fanBaseline in 0.60f..0.95f
+        )
+
+        replay.seconds(louderDbfs, 1)
+        val whimperPeak = replay.values.takeLast(50).max()
+        assertTrue(
+            "a brief louder sound over the fan must stay visible (baseline $fanBaseline -> $whimperPeak)",
+            whimperPeak - fanBaseline >= 0.15f
+        )
+
+        replay.seconds(fanDbfs, 5)
+        assertTrue(
+            "after the whimper the cue must return to the visible fan baseline, was " + replay.last,
+            replay.last in 0.65f..0.90f
+        )
+    }
+
+    @Test
+    fun sustainedFanTwentyDbAboveQuietAlsoLeavesHeadroom() {
+        val fanDbfs = -40f
+        val louderDbfs = -36f
+        val replay = Replay(LiveLoudEnvelope())
+        replay.seconds(quietDbfs, 5)
+        replay.seconds(fanDbfs, 40)
+        val fanBaseline = replay.last
+        assertTrue(
+            "a loud sustained fan must stay visible below the maximum, was " + fanBaseline,
+            fanBaseline in 0.60f..0.95f
+        )
+        replay.seconds(louderDbfs, 1)
+        val whimperPeak = replay.values.takeLast(50).max()
+        assertTrue(
+            "a brief louder sound over the loud fan must stay visible (baseline $fanBaseline -> $whimperPeak)",
+            whimperPeak - fanBaseline >= 0.15f
+        )
     }
 
     @Test

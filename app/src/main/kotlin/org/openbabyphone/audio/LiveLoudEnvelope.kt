@@ -35,6 +35,16 @@ import kotlin.math.sqrt
  * @property fullDeltaDb rise above background (dB) at which the cue reaches full strength.
  * @property attackTimeConstantMs envelope attack time constant (fast rise).
  * @property releaseTimeConstantMs envelope release time constant (slow fade to rest).
+ * @property sustainDeltaDb rise above the sustained reference (dB) at which a continuous
+ * sound settles. It sits below `fullDeltaDb`, so a sustained cry or fan stays visibly bright
+ * instead of being learned away, while a louder sound on top of the fan still has headroom
+ * to brighten further.
+ * @property sustainTimeConstantMs time constant of the sustained-reference tracker.
+ * @property initialBackgroundCeilingDbfs upper bound for the background taken from the first
+ * frame. A stream that opens on a loud level with no quiet lead-in (connection during crying,
+ * reconnect mid-cry) starts relative to this quiet ceiling instead of adopting the loud level
+ * as its own reference, so the cue appears immediately. Provisional like the other dB values;
+ * a permanently noisy room opens with a visible cue too (fail-loud).
  */
 data class LiveLoudEnvelopeConfig(
     val backgroundGuardDb: Float = 3f,
@@ -43,6 +53,9 @@ data class LiveLoudEnvelopeConfig(
     val fullDeltaDb: Float = 12f,
     val attackTimeConstantMs: Long = 80L,
     val releaseTimeConstantMs: Long = 1_200L,
+    val sustainDeltaDb: Float = 10f,
+    val sustainTimeConstantMs: Long = 10_000L,
+    val initialBackgroundCeilingDbfs: Float = -55f,
 ) {
     init {
         require(backgroundGuardDb > 0f) { "Background guard must be positive" }
@@ -50,6 +63,13 @@ data class LiveLoudEnvelopeConfig(
         require(fullDeltaDb > triggerDeltaDb) { "Full delta must sit above the trigger delta" }
         require(attackTimeConstantMs > 0L) { "Attack time constant must be positive" }
         require(releaseTimeConstantMs > 0L) { "Release time constant must be positive" }
+        require(sustainDeltaDb > triggerDeltaDb && sustainDeltaDb < fullDeltaDb) {
+            "Sustain delta must sit between trigger and full delta"
+        }
+        require(sustainTimeConstantMs > 0L) { "Sustain time constant must be positive" }
+        require(initialBackgroundCeilingDbfs > LiveLoudEnvelope.MIN_DBFS) {
+            "Initial background ceiling must be above the minimum level"
+        }
     }
 }
 
@@ -57,30 +77,38 @@ data class LiveLoudEnvelopeConfig(
  * Pure Kotlin loudness envelope for the live cue on the listen screen.
  *
  * Input is the received, decoded PCM (20 ms frames at 8 kHz). Every frame is converted to
- * its absolute RMS level in dBFS, compared against a slowly tracked room background, and
- * mapped through a fast-attack / slow-release envelope in `[0, 1]`. There is no state
- * machine, no sustain window and no cooldown: the envelope is the only output and the UI
- * renders it directly (adding a second smoothing step would double the release).
+ * its absolute RMS level in dBFS, compared against a slowly tracked room background and a
+ * slower sustained reference, and mapped through a fast-attack / slow-release envelope in
+ * `[0, 1]`. There is no state machine, no sustain window and no cooldown: the envelope is
+ * the only output and the UI renders it directly (adding a second smoothing step would
+ * double the release).
  *
- * The detector is not thread-safe and holds no audio: only the background level and the
- * envelope live in memory. Concealment frames must not be fed to it.
+ * The detector is not thread-safe and holds no audio: only the background level, the
+ * sustained reference and the envelope live in memory. Concealment frames must not be fed
+ * to it.
  */
 class LiveLoudEnvelope(
     private val config: LiveLoudEnvelopeConfig = LiveLoudEnvelopeConfig(),
 ) {
     private var backgroundDbfs: Float? = null
+    private var sustainedReferenceDbfs: Float? = null
     private var lastTimestampMs: Long? = null
 
     /** Current envelope value in `[0, 1]`. */
     var envelope: Float = 0f
         private set
 
-    /** Tracked room background in dBFS (the session's first frame before any update). */
+    /**
+     * Tracked guarded room background in dBFS (the first frame capped by
+     * [LiveLoudEnvelopeConfig.initialBackgroundCeilingDbfs] before any update). It never
+     * follows a sustained loud sound above the guard.
+     */
     val background: Float
         get() = backgroundDbfs ?: MIN_DBFS
 
     fun reset() {
         backgroundDbfs = null
+        sustainedReferenceDbfs = null
         lastTimestampMs = null
         envelope = 0f
     }
@@ -109,13 +137,40 @@ class LiveLoudEnvelope(
             ?: AudioFrameTiming.FRAME_DURATION_MS.toLong()
         lastTimestampMs = timestampMs
 
-        val backgroundNow = backgroundDbfs ?: level.also { backgroundDbfs = it }
-        val delta = level - backgroundNow
-        if (delta < config.backgroundGuardDb) {
-            val alpha = 1f - exp(-dtMs.toFloat() / config.backgroundTimeConstantMs)
-            backgroundDbfs = backgroundNow + alpha * (level - backgroundNow)
+        val backgroundNow = backgroundDbfs ?: run {
+            // Do not adopt a loud opening frame as the room background: without a quieter
+            // reference the stream would stay "Quiet" for as long as the sound lasts.
+            val initial = minOf(level, config.initialBackgroundCeilingDbfs)
+            backgroundDbfs = initial
+            sustainedReferenceDbfs = initial
+            initial
         }
+        val deltaFromBackground = level - backgroundNow
+        val updatedBackground = if (deltaFromBackground < config.backgroundGuardDb) {
+            val alpha = 1f - exp(-dtMs.toFloat() / config.backgroundTimeConstantMs)
+            backgroundNow + alpha * (level - backgroundNow)
+        } else {
+            backgroundNow
+        }
+        backgroundDbfs = updatedBackground
 
+        // A sustained sound above the guard (fan, long cry) slowly raises a separate
+        // reference so the cue keeps visible headroom for the next louder sound. The
+        // reference stops `sustainDeltaDb` below the level, so the sustained sound stays
+        // bright instead of being learned away as background.
+        val sustainedNow = sustainedReferenceDbfs ?: updatedBackground
+        val updatedSustained = if (level <= updatedBackground + config.backgroundGuardDb) {
+            updatedBackground
+        } else {
+            val referenceTarget = level - config.sustainDeltaDb
+            val alphaSustain = 1f - exp(-dtMs.toFloat() / config.sustainTimeConstantMs)
+            val next = sustainedNow + alphaSustain * (referenceTarget - sustainedNow)
+            next.coerceAtLeast(updatedBackground)
+        }
+        sustainedReferenceDbfs = updatedSustained
+
+        val reference = maxOf(updatedBackground, updatedSustained)
+        val delta = level - reference
         val target = ((delta - config.triggerDeltaDb) /
             (config.fullDeltaDb - config.triggerDeltaDb)).coerceIn(0f, 1f)
         val tau = if (target > envelope) {
