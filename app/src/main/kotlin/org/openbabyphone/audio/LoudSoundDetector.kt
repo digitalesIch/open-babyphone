@@ -20,7 +20,7 @@ import kotlin.math.log10
 import kotlin.math.sqrt
 
 /**
- * Thresholds for the off-screen loud-sound alert described in ADR 0001.
+ * Thresholds for the loud-sound alert described in ADR 0001.
  *
  * Both dBFS thresholds are mandatory on purpose: the ADR leaves the start values to the
  * real-device measurement series (#128-3) and forbids guessing them. Until that series

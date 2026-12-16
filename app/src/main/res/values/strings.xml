@@ -226,9 +226,10 @@
     <string name="loud_sound_alert_title">Loud sound detected</string>
     <string name="loud_sound_alert_text">Sustained loud sound is arriving from the child phone.</string>
     <string name="listen_alerts_title">Listen alerts</string>
-    <string name="listen_alerts_description">Alerts on this parent phone while the screen is off or the phone is locked.</string>
-    <string name="loud_sound_alert_setting">Alerts while the screen is off</string>
-    <string name="loud_sound_alert_setting_description">Show a silent notification when sustained loud sound arrives from the child phone. Does not wake the screen and cannot override Do Not Disturb.</string>
+    <string name="listen_alerts_description">Optional notifications on this parent phone. Loud-sound alerts are posted whenever a loud event is detected, whether the screen is on or off and whether the phone is locked.</string>
+    <string name="loud_sound_alert_setting">Loud sound alert</string>
+    <string name="loud_sound_alert_setting_description">Show a silent notification when sustained loud sound arrives from the child phone, whether this phone’s screen is on or off or locked. Does not wake the screen and cannot override Do Not Disturb.</string>
+    <string name="loud_sound_alert_unavailable">Not available yet: the loud-sound thresholds still have to be measured. These alerts cannot be turned on until then.</string>
     <string name="loud_sound_vibration_setting">Also vibrate</string>
     <string name="loud_sound_vibration_setting_description">Vibrate when a loud-sound alert is posted. Uses the loud-sound channel with vibration.</string>
     <string name="connection_lost_alert_title">Connection lost</string>

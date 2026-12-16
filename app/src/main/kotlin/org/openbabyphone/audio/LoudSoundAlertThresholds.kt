@@ -9,7 +9,7 @@
 package org.openbabyphone.audio
 
 /**
- * Measured loud-sound thresholds for the opt-in off-screen alert (ADR 0001).
+ * Measured loud-sound thresholds for the opt-in loud-sound alert (ADR 0001).
  *
  * ADR 0001 forbids guessing the thresholds: mic gain and vendor DSP differ per device,
  * so dBFS values are not transferable. Issue #128-3 (measurement series) supplies the
@@ -19,4 +19,11 @@ package org.openbabyphone.audio
  */
 object LoudSoundAlertThresholds {
     fun current(): LoudSoundConfig? = null
+
+    /**
+     * Whether the settings switches for the loud-sound alert may be operated.
+     * With no measured thresholds the alert can never fire, so the switches must stay
+     * disabled rather than let a parent opt into something that does nothing.
+     */
+    fun switchesEnabled(config: LoudSoundConfig? = current()): Boolean = config != null
 }

@@ -16,7 +16,7 @@ data class LoudSoundAlertSettings(
 )
 
 /**
- * Opt-in settings for the off-screen loud-sound alert. Both switches default
+ * Opt-in settings for the loud-sound alert. Both switches default
  * to off; [vibration] is a second opt-in and only effective while [enabled]
  * is on.
  */

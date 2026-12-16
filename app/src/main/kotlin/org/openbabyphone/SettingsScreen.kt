@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import org.openbabyphone.audio.LoudSoundAlertThresholds
 import org.openbabyphone.service.MonitorServiceRepository
 import org.openbabyphone.service.isAuthoritativelyActive
 import org.openbabyphone.ui.theme.Spacing
@@ -106,6 +107,7 @@ fun SettingsScreen(
     var loudSoundAlertVibration by remember {
         mutableStateOf(LoudSoundAlertPreferences.readVibration(context))
     }
+    val loudSoundAlertAvailable = remember { LoudSoundAlertThresholds.switchesEnabled() }
     var knownChildren by remember(initialKnownChildren, store) {
         mutableStateOf(
             (initialKnownChildren ?: store?.getAll().orEmpty()).sortedBy { it.displayName.lowercase() }
@@ -261,12 +263,23 @@ fun SettingsScreen(
                     title = stringResource(R.string.listen_alerts_title),
                     helper = stringResource(R.string.listen_alerts_description)
                 ) {
+                    if (!loudSoundAlertAvailable) {
+                        Text(
+                            text = stringResource(R.string.loud_sound_alert_unavailable),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("loud_sound_alert_unavailable")
+                        )
+                    }
                     SettingsSwitchRow(
                         title = stringResource(R.string.loud_sound_alert_setting),
                         description = stringResource(R.string.loud_sound_alert_setting_description),
                         checked = loudSoundAlertEnabled,
+                        enabled = loudSoundAlertAvailable,
                         onCheckedChange = { enabled ->
-                            if (LoudSoundAlertPreferences.writeEnabled(context, enabled)) {
+                            if (loudSoundAlertAvailable &&
+                                LoudSoundAlertPreferences.writeEnabled(context, enabled)
+                            ) {
                                 loudSoundAlertEnabled = enabled
                                 if (!enabled && loudSoundAlertVibration) {
                                     LoudSoundAlertPreferences.writeVibration(context, false)
@@ -281,9 +294,11 @@ fun SettingsScreen(
                         title = stringResource(R.string.loud_sound_vibration_setting),
                         description = stringResource(R.string.loud_sound_vibration_setting_description),
                         checked = loudSoundAlertEnabled && loudSoundAlertVibration,
-                        enabled = loudSoundAlertEnabled,
+                        enabled = loudSoundAlertAvailable && loudSoundAlertEnabled,
                         onCheckedChange = { vibration ->
-                            if (LoudSoundAlertPreferences.writeVibration(context, vibration)) {
+                            if (loudSoundAlertAvailable &&
+                                LoudSoundAlertPreferences.writeVibration(context, vibration)
+                            ) {
                                 loudSoundAlertVibration = vibration
                             }
                         },
