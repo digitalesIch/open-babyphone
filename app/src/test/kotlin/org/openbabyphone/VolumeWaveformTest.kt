@@ -89,7 +89,7 @@ class VolumeWaveformTest {
     @Test
     fun `audioSignalState keeps loud sound latched until the release level`() {
         assertEquals(
-            AudioSignalState.LoudSound,
+            AudioSignalState.SoundDetected,
             audioSignalState(
                 cueLevel = 0.25f,
                 hasAudioHistory = true,
