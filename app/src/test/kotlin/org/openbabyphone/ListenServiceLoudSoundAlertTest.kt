@@ -108,8 +108,8 @@ class ListenServiceLoudSoundAlertTest {
             posted.extras.getString(Notification.EXTRA_TITLE)
         )
         assertEquals(Notification.VISIBILITY_PUBLIC, posted.visibility)
-        assertEquals(0, posted.flags and Notification.FLAG_TURN_SCREEN_ON)
-        assertEquals(0, posted.flags and Notification.FLAG_SHOW_WHEN_LOCKED)
+        assertTrue(posted.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+        assertEquals(0, posted.flags and Notification.FLAG_INSISTENT)
         assertNull("No full-screen intent may be attached", posted.fullScreenIntent)
 
         service.processLoudSoundFrame(detector, quietFrame(), quietFrame().size)
