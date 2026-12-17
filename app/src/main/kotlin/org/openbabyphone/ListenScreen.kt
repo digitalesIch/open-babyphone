@@ -11,8 +11,6 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +40,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -52,14 +51,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -82,13 +80,12 @@ import kotlinx.coroutines.delay
 import org.openbabyphone.service.ListenSessionState
 import org.openbabyphone.service.ServiceConnectionManager
 import org.openbabyphone.service.isAuthoritativelyActive
-import org.openbabyphone.ui.theme.Motion
+import org.openbabyphone.ui.theme.LocalAppDarkTheme
 import org.openbabyphone.ui.theme.Spacing
 import org.openbabyphone.viewmodel.ListenPrimaryAction
 import org.openbabyphone.viewmodel.ListenUiState
 import org.openbabyphone.viewmodel.ListenViewModel
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.sqrt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -369,7 +366,7 @@ internal fun ListenContent(
                         volumeNorm = uiState.volumeNorm,
                         lastAudioUpdateAtMillis = uiState.lastAudioUpdateAtMillis,
                         nowMillis = nowMillis,
-                        dimmed = uiState.isMuted,
+                        cueLevel = uiState.liveCueLevel,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("audio_signal_indicator")
@@ -484,86 +481,120 @@ private fun AudioSignalIndicator(
     volumeNorm: Float,
     lastAudioUpdateAtMillis: Long,
     nowMillis: Long,
-    modifier: Modifier = Modifier,
-    dimmed: Boolean = false
+    cueLevel: Float,
+    modifier: Modifier = Modifier
 ) {
-    val signalState = audioSignalState(volumeHistory, volumeNorm, lastAudioUpdateAtMillis, nowMillis)
-    val loudness = if (signalState == AudioSignalState.NoRecentAudio) 0f else {
-        rollingLoudness(volumeHistory, volumeNorm)
-    }
+    val hasAudioHistory = volumeHistory.isNotEmpty()
+    val stale = audioSignalStale(hasAudioHistory, lastAudioUpdateAtMillis, nowMillis)
+    var loudLatched by remember { mutableStateOf(false) }
+    val signalState = audioSignalState(
+        cueLevel = if (stale) 0f else cueLevel,
+        hasAudioHistory = hasAudioHistory,
+        lastAudioUpdateAtMillis = lastAudioUpdateAtMillis,
+        nowMillis = nowMillis,
+        loudLatched = loudLatched
+    )
+    SideEffect { loudLatched = signalState == AudioSignalState.LoudSound }
+
+    val palette = if (LocalAppDarkTheme.current) DarkLiveCuePalette else LightLiveCuePalette
+    val surfaceArgb = liveCueSurfaceArgb(palette, if (stale) 0f else cueLevel, stale)
+    var waveformInk by remember { mutableStateOf(false) }
+    val ink = !stale && liveCueWaveformInk(srgbLuminance(surfaceArgb), waveformInk, palette)
+    SideEffect { waveformInk = ink }
+
+    val scrimColor = Color(if (stale) palette.noAudioSurfaceArgb else palette.scrimArgb)
+    val surfaceColor = Color(surfaceArgb)
+    val titleColor = Color(if (stale) palette.noAudioTitleArgb else palette.titleArgb)
+    val descriptionColor = Color(if (stale) palette.noAudioDescriptionArgb else palette.descriptionArgb)
+    val chipContainerColor = Color(
+        if (stale) palette.noAudioChipContainerArgb else palette.chipContainerArgb
+    )
+    val chipContentColor = Color(
+        if (stale) palette.noAudioChipContentArgb else palette.chipContentArgb
+    )
+    val waveformColor = Color(
+        if (stale) palette.noAudioWaveformArgb else liveCueWaveformArgb(palette, ink)
+    )
     val stateLabel = stringResource(signalState.labelRes)
     val signalContentDescription = stringResource(R.string.audio_signal_content_description, stateLabel)
     val configuration = LocalConfiguration.current
     val waveformHeight = (configuration.screenHeightDp * WAVEFORM_SCREEN_HEIGHT_FRACTION)
         .dp
         .coerceIn(WAVEFORM_MIN_HEIGHT, WAVEFORM_MAX_HEIGHT)
-    val stateColor = when (signalState) {
-        AudioSignalState.NoRecentAudio -> MaterialTheme.colorScheme.onSurfaceVariant
-        AudioSignalState.Quiet -> MaterialTheme.colorScheme.primary
-        AudioSignalState.SoundDetected -> MaterialTheme.colorScheme.primary
-        AudioSignalState.LoudSound -> MaterialTheme.colorScheme.primary
-    }
-    val backgroundMix by animateFloatAsState(
-        targetValue = audioSignalBackgroundMix(signalState, loudness),
-        animationSpec = tween(Motion.DurationShort),
-        label = "audio signal background"
-    )
-    val descriptionColor = if (backgroundMix >= AUDIO_SIGNAL_STRONG_CONTENT_MIX) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
 
+    // The cue envelope is already smoothed (attack 80 ms / release 1.2 s), so it is drawn
+    // directly without an extra animation on top. Text and chip sit on a solid scrim equal
+    // to the rest colour; only the large surface and the waveform follow the envelope.
     Column(
         modifier = modifier
             .clip(MaterialTheme.shapes.large)
-            .background(
-                lerp(
-                    MaterialTheme.colorScheme.surfaceVariant,
-                    MaterialTheme.colorScheme.primaryContainer,
-                    backgroundMix
-                )
-            )
-            .alpha(if (dimmed) 0.55f else 1f)
-            .padding(Spacing.space16)
+            .background(surfaceColor)
             .semantics {
                 contentDescription = signalContentDescription
                 stateDescription = stateLabel
                 traversalIndex = 1f
             }
-            .testTag("audio_freshness"),
-        verticalArrangement = Arrangement.spacedBy(Spacing.space16)
+            .testTag("audio_freshness")
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(scrimColor)
+                .padding(
+                    start = Spacing.space16,
+                    end = Spacing.space16,
+                    top = Spacing.space16,
+                    bottom = Spacing.space12
+                ),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(stringResource(R.string.audio_signal_title), style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = stringResource(R.string.audio_signal_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = titleColor,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = Spacing.space8)
+            )
             Text(
                 text = stateLabel,
                 style = MaterialTheme.typography.labelMedium,
-                color = stateColor,
+                color = chipContentColor,
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(stateColor.copy(alpha = 0.12f))
+                    .background(chipContainerColor)
                     .padding(horizontal = Spacing.space12, vertical = Spacing.space4)
             )
         }
         VolumeWaveform(
             volumeHistory = volumeHistory,
             volumeNorm = volumeNorm,
-            stale = signalState == AudioSignalState.NoRecentAudio,
+            stale = stale,
+            color = waveformColor,
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(horizontal = Spacing.space16, vertical = Spacing.space16)
                 .height(waveformHeight)
                 .testTag("audio_signal_waveform")
         )
-        Text(
-            text = stringResource(signalState.descriptionRes),
-            style = MaterialTheme.typography.bodyMedium,
-            color = descriptionColor
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(scrimColor)
+                .padding(
+                    start = Spacing.space16,
+                    end = Spacing.space16,
+                    top = Spacing.space12,
+                    bottom = Spacing.space16
+                )
+        ) {
+            Text(
+                text = stringResource(signalState.descriptionRes),
+                style = MaterialTheme.typography.bodyMedium,
+                color = descriptionColor
+            )
+        }
     }
 }
 
@@ -572,9 +603,10 @@ private fun VolumeWaveform(
     volumeHistory: FloatArray,
     volumeNorm: Float,
     stale: Boolean,
+    color: Color,
     modifier: Modifier = Modifier
 ) {
-    val waveformColor = MaterialTheme.colorScheme.primary
+    val waveformColor = color
     val outlineColor = MaterialTheme.colorScheme.outline
     Canvas(modifier = modifier) {
         val pointCount = (size.width / WAVEFORM_POINT_SPACING.toPx())
@@ -646,28 +678,6 @@ private fun waveformX(index: Int, pointCount: Int, width: Float): Float {
     return if (pointCount <= 1) 0f else index.toFloat() / (pointCount - 1) * width
 }
 
-internal fun rollingLoudness(volumeHistory: FloatArray, volumeNorm: Float): Float {
-    if (volumeHistory.isEmpty()) return 0f
-    val sampleCount = min(volumeHistory.size, 48)
-    var peak = 0f
-    var sum = 0f
-    for (index in volumeHistory.size - sampleCount until volumeHistory.size) {
-        val normalized = (volumeHistory[index] * volumeNorm).coerceIn(0f, 1f)
-        peak = max(peak, normalized)
-        sum += normalized
-    }
-    val average = sum / sampleCount
-    return (average * 0.65f + peak * 0.35f).coerceIn(0f, 1f)
-}
-
-internal fun audioSignalBackgroundMix(signalState: AudioSignalState, loudness: Float): Float {
-    if (signalState == AudioSignalState.NoRecentAudio) return AUDIO_SIGNAL_STALE_BACKGROUND_MIX
-    val loudnessProgress = (loudness / LOUD_SIGNAL_THRESHOLD).coerceIn(0f, 1f)
-    return (AUDIO_SIGNAL_BASE_BACKGROUND_MIX +
-        loudnessProgress * (AUDIO_SIGNAL_MAX_BACKGROUND_MIX - AUDIO_SIGNAL_BASE_BACKGROUND_MIX))
-        .coerceIn(AUDIO_SIGNAL_BASE_BACKGROUND_MIX, AUDIO_SIGNAL_MAX_BACKGROUND_MIX)
-}
-
 internal fun waveformSamples(
     volumeHistory: FloatArray,
     volumeNorm: Float,
@@ -719,29 +729,47 @@ internal enum class AudioSignalState(val labelRes: Int, val descriptionRes: Int)
     LoudSound(R.string.audio_signal_loud_sound, R.string.audio_signal_loud_sound_description)
 }
 
-internal fun audioSignalState(
-    volumeHistory: FloatArray,
-    volumeNorm: Float,
+internal fun audioSignalStale(
+    hasAudioHistory: Boolean,
     lastAudioUpdateAtMillis: Long,
     nowMillis: Long
+): Boolean =
+    !hasAudioHistory ||
+        lastAudioUpdateAtMillis <= 0L ||
+        nowMillis - lastAudioUpdateAtMillis > AUDIO_SIGNAL_STALE_MS
+
+/**
+ * Label state for the live cue. Missing or stale audio always wins over the loud state, so
+ * "no recent audio" is never presented as quiet or loud. "Loud sound" enters at the loud cue
+ * threshold and only leaves below the release threshold (text hysteresis; the envelope itself
+ * is drawn without hysteresis).
+ */
+internal fun audioSignalState(
+    cueLevel: Float,
+    hasAudioHistory: Boolean,
+    lastAudioUpdateAtMillis: Long,
+    nowMillis: Long,
+    loudLatched: Boolean = false
 ): AudioSignalState {
-    if (volumeHistory.isEmpty() || lastAudioUpdateAtMillis <= 0L) return AudioSignalState.NoRecentAudio
-    if (nowMillis - lastAudioUpdateAtMillis > AUDIO_SIGNAL_STALE_MS) return AudioSignalState.NoRecentAudio
-    val loudness = rollingLoudness(volumeHistory, volumeNorm)
+    if (audioSignalStale(hasAudioHistory, lastAudioUpdateAtMillis, nowMillis)) {
+        return AudioSignalState.NoRecentAudio
+    }
+    val loud = if (loudLatched) {
+        cueLevel >= LOUD_CUE_RELEASE_LEVEL
+    } else {
+        cueLevel >= LOUD_CUE_ENTER_LEVEL
+    }
     return when {
-        loudness >= LOUD_SIGNAL_THRESHOLD -> AudioSignalState.LoudSound
-        loudness >= SOUND_SIGNAL_THRESHOLD -> AudioSignalState.SoundDetected
+        loud -> AudioSignalState.LoudSound
+        cueLevel >= SOUND_DETECTED_CUE_LEVEL -> AudioSignalState.SoundDetected
         else -> AudioSignalState.Quiet
     }
 }
 
 private const val AUDIO_SIGNAL_STALE_MS = 2500L
-private const val SOUND_SIGNAL_THRESHOLD = 0.06f
-private const val LOUD_SIGNAL_THRESHOLD = 0.56f
-private const val AUDIO_SIGNAL_BASE_BACKGROUND_MIX = 0.04f
-private const val AUDIO_SIGNAL_STALE_BACKGROUND_MIX = 0.02f
-private const val AUDIO_SIGNAL_MAX_BACKGROUND_MIX = 0.34f
-private const val AUDIO_SIGNAL_STRONG_CONTENT_MIX = 0.25f
+private const val SOUND_DETECTED_CUE_LEVEL = 0.05f
+private const val LOUD_CUE_ENTER_LEVEL = 0.30f
+private const val LOUD_CUE_RELEASE_LEVEL = 0.20f
 private const val WAVEFORM_WINDOW_SAMPLES = 1_500
 private const val WAVEFORM_MAX_POINTS = 240
 private val WAVEFORM_POINT_SPACING = 2.dp

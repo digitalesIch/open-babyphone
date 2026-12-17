@@ -55,7 +55,28 @@ The current Compose implementation and screenshot-test references are the source
 of truth when this handoff differs from shipped UI details. Primary buttons are
 solid theme colors, the launcher mark uses overlapping filled phones, and the
 listening screen uses a 30-second audio history waveform. The newest audio is
-anchored on the right; the card tint follows sustained loudness without flashing.
+anchored on the right; the card surface follows the live loudness envelope
+without flashing.
+
+## Live loud-sound cue (#128)
+
+The Listen screen indicator (`AudioSignalIndicator`, colours in `LiveCueColors.kt`)
+interpolates only the large card surface in sRGB between rest and alarm; title, chip
+and description sit on a solid scrim equal to the rest colour, and the waveform is
+drawn on the animated surface with a luminance-hysteresis colour switch. See
+`docs/adr/0001-loud-sound-offscreen-alert.md` for the detector and the measured
+contrast table.
+
+| State | Dark | Light |
+| --- | --- | --- |
+| rest surface | `#1A2235` | `#E8ECF2` |
+| alarm surface | `#FFD27A` | `#B07817` |
+| scrim (title `#F6F7FB` / `#101827`, description `#A5B2C8` / `#5A6A82`) | `#1A2235` | `#E8ECF2` |
+| chip (solid, content `#080B12` / `#FFFFFF`) | `#5FF2D2` | `#006B5E` |
+| waveform (accent / ink, hysteresis at L) | `#5FF2D2` / `#1E1600` (0.18 / 0.155) | `#006B5E` / `#1E1600` (0.46 / 0.50) |
+| no recent audio surface (title, description, waveform) | `#141A28` (`#F6F7FB`, `#A5B2C8`, `#5FF2D2`) | `#D5DBE5` (`#101827`, `#4A596E`, `#006B5E`) |
+
+![Live cue colour tokens](live-cue-states.png)
 
 ## Preview
 

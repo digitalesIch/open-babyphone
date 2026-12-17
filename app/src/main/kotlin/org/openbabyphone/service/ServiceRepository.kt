@@ -65,6 +65,14 @@ object ListenServiceRepository {
     private val _muted = MutableStateFlow(false)
     val muted: StateFlow<Boolean> = _muted.asStateFlow()
 
+    /** Live loudness envelope in `[0, 1]` for the visible Listen screen cue. */
+    private val _liveCueLevel = MutableStateFlow(0f)
+    val liveCueLevel: StateFlow<Float> = _liveCueLevel.asStateFlow()
+
+    fun updateLiveCueLevel(level: Float) {
+        _liveCueLevel.value = level.coerceIn(0f, 1f)
+    }
+
     fun setMuted(muted: Boolean) {
         _muted.value = muted
     }
@@ -126,10 +134,12 @@ object ListenServiceRepository {
                 ListenSessionState.Lost
             }
         }
+        _liveCueLevel.value = 0f
     }
 
     fun updateError(type: ListenSessionError, reason: String) {
         _sessionState.value = ListenSessionState.Error(type, reason)
+        _liveCueLevel.value = 0f
     }
 
     fun updateStopped() {
@@ -140,11 +150,13 @@ object ListenServiceRepository {
                 ListenSessionState.Stopped
             }
         }
+        _liveCueLevel.value = 0f
     }
 
     fun reset() {
         _childDeviceName.value = ""
         _sessionState.value = ListenSessionState.Idle
         _muted.value = false
+        _liveCueLevel.value = 0f
     }
 }
