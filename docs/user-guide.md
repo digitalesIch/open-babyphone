@@ -49,6 +49,31 @@ fails after listening has started, the parent also raises a **Listening stopped*
 alert. Open the app to retry. Use **Disconnect** to end the session; Back asks
 for the same confirmation.
 
+### Audio Signal And Loud-Sound Cue
+
+While listening, the Listen screen shows an **Audio signal** card. A short rise
+above the current room background brightens the card surface and the waveform
+quickly, and the cue fades back slowly once the sound stops. The text label
+stays next to the colour: **Quiet**, **Sound detected**, or **Loud sound**.
+**Mute** only silences the speaker; it does not change the cue, the waveform,
+or the label.
+
+The cue has known limits:
+
+- A permanently loud room, such as a running fan, keeps the card visibly bright.
+  This is intended, so a louder sound on top of it can still brighten the card
+  further.
+- **No recent audio** is not the same as quiet. It appears when no fresh audio
+  has arrived recently and uses its own dimmed surface; check the connection if
+  it does not recover.
+
+The thresholds are provisional start values (4 dB and 12 dB above the room
+background, with an initial background ceiling of -55 dBFS) and still need
+calibration on real devices and rooms. Do not read the cue as a measurement or
+a guarantee. Open Babyphone is intended for local audio monitoring and is not a
+medical or safety-certified device. It is not a replacement for responsible
+supervision.
+
 ## Connection Options
 
 ### Same Wi-Fi Or LAN
