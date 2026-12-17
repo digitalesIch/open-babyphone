@@ -1,8 +1,9 @@
 # ADR 0001: Making the first sound noticeable on the parent device
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-17)
 - **Date:** 2026-12-15, revised 2026-12-16 after the maintainer's product direction in
-  https://github.com/digitalesIch/open-babyphone/issues/128#issuecomment-7765051417
+  https://github.com/digitalesIch/open-babyphone/issues/128#issuecomment-7765051417 and
+  2026-12-17 to match the implementation in PR #346
 - **Issue:** https://github.com/digitalesIch/open-babyphone/issues/128 (Explore visual loud-sound indicators and lock-screen/off-screen parent alerts)
 - **Deciders:** Klara (tech lead, service/notification), Mira (detector), Jonas (accessibility), Peter (scope)
 
@@ -61,30 +62,41 @@ Two separate paths with different detectors and different timing.
 ### Priority 1: live feedback on the visible Listen screen
 
 - **Detector (Mira; pure Kotlin, no Android imports).** Level relative to the room background, not
-  to a session maximum and without a state machine:
-  - frame RMS in dBFS per 20 ms (the `frameRmsDbfs` helper from PR #344 can be reused);
+  to a session maximum and without a state machine, implemented in `LiveLoudEnvelope.kt`:
+  - frame RMS in dBFS per 20 ms; the opening frame caps the initial background at −55 dBFS, so a
+    stream that connects or reconnects while the child is already loud cues within 60 ms instead
+    of staying "Quiet";
   - background `B` follows the frame with τ 3 s **only** while the frame is ≤ B + 3 dB; above that
     B is frozen, so a cry does not raise its own reference;
-  - delta above `B` (> 4 dB) drives target 1; envelope with attack τ 80 ms, release τ 1.2 s;
-  - start values 4 dB / 12 dB are provisional and must be calibrated from real recordings
-    (whimper at 1 m and 3 m, night quiet); the device is still the blocker.
+  - a separate sustained reference `S` (τ 10 s) tracks `level − 10 dB` for frames above
+    `B + 3 dB`, never below `B`; the effective reference is `max(B, S)`. A sustained fan or long
+    cry settles at about 0.75 instead of full scale, keeping headroom for the next louder sound;
+  - delta above the reference maps 4–12 dB to target 0–1; envelope with attack τ 80 ms,
+    release τ 1.2 s, drawn directly without a second animation;
+  - start values 4 dB / 12 dB, the −55 dBFS ceiling and the 10 dB / 10 s sustain reference are
+    provisional and must be calibrated from real recordings (whimper at 1 m and 3 m, night quiet);
+    the device is still the blocker.
   - Synthetic check (noise floor −58 dBFS): two 1 s whimpers with a 30 s pause both reach 1.00
-    with no self-masking; 50 % brightness after ~60 ms; a 10 s cry stays at 0.99–1.00; 8 Hz bursts
-    ripple 0.07 of the scale; 60 s silence returns to 0.00; rustling up to σ 2 dB stays at 0.21.
-  - Known limit: a permanently noisy room (fan) stays bright — deliberately fail-loud; belongs
-    in the user guide.
+    with no self-masking; 50 % brightness after ~60 ms; a 10 s cry stays at 0.99–1.00 and settles
+    at 0.75 over a minute; a loud opening stream cues within 200 ms; a sustained fan at −48 or
+    −40 dBFS leaves at least 0.15 headroom for a brief louder sound; 8 Hz bursts ripple below
+    0.07 of the scale; 60 s silence returns to 0.00; rustling up to σ 2 dB stays at 0.21.
+  - Known limit: a permanently noisy room (fan) stays visibly bright — deliberately fail-loud;
+    belongs in the user guide.
 - **Screen (Jonas; measured).** Only the large card surface is colour-lerped between rest and
   alarm; title, chip and description sit on a solid scrim so text never runs through the
   brightness ramp (a through-ramp has a zone where neither light nor dark text reaches 4.5:1).
   - Dark: `#1A2235` → `#FFD27A` (ΔL 0.671). Scrim: title 14.81:1, description 7.40:1; chip
     solid `#5FF2D2`/`#080B12` 14.17:1; waveform `#5FF2D2` → `#1E1600` with hysteresis at
-    L 0.18/0.155, minimum 3.29:1.
-  - Light: `#E8ECF2` → `#F0B44A`. Scrim: 14.98:1 / 4.64:1; chip `#006B5E`/`#FFFFFF` 6.43:1;
-    waveform `#006B5E` minimum 3.47:1.
-  - Ripple 0.07 of the scale gives max ΔL 0.088 (dark) / 0.028 (light) — below the 0.10 flash
+    L 0.18/0.155, minimum 3.31:1.
+  - Light: `#E8ECF2` → `#B07817` (ΔL 0.608). Scrim: title 14.98:1, description 4.64:1; chip
+    `#006B5E`/`#FFFFFF` 6.43:1; waveform `#006B5E` → `#1E1600` with hysteresis at L 0.46/0.50,
+    minimum 3.15:1.
+  - Ripple 0.07 of the scale gives max ΔL 0.092 (dark) / 0.066 (light) — below the 0.10 flash
     threshold. No animation on top of the envelope: the envelope is the smoothing; draw E directly.
   - Label "Loud sound" from E ≥ 0.30, back below 0.20. "No recent audio" gets its own dimmed
-    surface (`#141A28`, 8.11:1) and never reads as quiet.
+    surface and never reads as quiet: dark `#141A28` (description 8.11:1), light `#D5DBE5`
+    (title `#101827`, description `#4A596E`, waveform `#006B5E`).
 - **Acceptance (maintainer's field test, quoted verbatim from
   https://github.com/digitalesIch/open-babyphone/issues/128#issuecomment-7765051417):**
 
@@ -158,7 +170,7 @@ checked against these with screenshot and measured contrast evidence.
 2. **Contrast** (1.4.3 / 1.4.11): indicator text ≥ 4.5:1, state surface ≥ 3:1 against the
    background. No red/green pair without a label (deuteranopia) — the label carries the meaning.
 3. **No flashing** (2.3.1): no blinking/pulsing state surfaces above 3 Hz; calm colour/label
-   change instead of a pulse. Measured for the live screen: max ΔL 0.088 (dark) / 0.028 (light),
+   change instead of a pulse. Measured for the live screen: max ΔL 0.092 (dark) / 0.066 (light),
    below the 0.10 flash threshold.
 4. **Reduce motion**: with animations disabled (Android animation scale 0 / "Remove animations",
    Compose `LocalMotionDurationScale`) the state stays statically readable. No state may be
@@ -211,8 +223,9 @@ calibration? Without hardware this section stays a placeholder and the off-scree
 
 - Positive: the visible cue gets the fast-rise / slow-fade behaviour the product needs; the
   relative-to-room level avoids the self-masking of the session-maximum normalisation; the live
-  path needs no new permission, no service change and no lock-screen dependency; contrast and
-  flash limits are measured, not assumed; the optional off-screen path reuses the same frame-level
+  path needs no new permission, no lock-screen dependency and publishes the envelope through
+  `ListenServiceRepository` instead of extending the 4 Hz waveform snapshot; contrast and flash
+  limits are measured, not assumed; the optional off-screen path reuses the same frame-level
   helper and stays opt-in.
 - Negative: calibration of the live thresholds needs a real child device; a permanently noisy room
   stays bright (fail-loud, documented); the off-screen alert remains best-effort (DND, notification
@@ -221,17 +234,18 @@ calibration? Without hardware this section stays a placeholder and the off-scree
   machine) and off-screen (absolute dBFS, 2 s / 30 s). They must not share a threshold or a
   hysteresis; PR #344 (off-screen detector) and PR #345 (service wiring) stay as the optional
   path, not as the prerequisite for the live screen.
-- Rollback: live screen changes are local to `ListenScreen.kt` / the ViewModel; the optional
-  off-screen alert is one settings switch plus notification channels; disabling both restores
-  today's behaviour.
+- Rollback: live screen changes are local to `ListenScreen.kt`, `LiveCueColors.kt`,
+  `LiveLoudEnvelope.kt`, `Theme.kt`, `ListenService.kt`, `ListenServiceRepository` and the
+  ViewModel; the optional off-screen alert is one settings switch plus notification channels;
+  disabling both restores today's behaviour.
 
 ## Follow-up work
 
-- Live screen (owner Jonas, measurement Mira): card `t_981e697a` — the next real task; the UI
-  change is in `ListenScreen.kt` (card around lines 486–567, constant
-  `AUDIO_SIGNAL_MAX_BACKGROUND_MIX`), ViewModel binding included in that PR.
+- Live screen (owner Jonas, measurement Mira): card `t_981e697a` — implemented in PR #346
+  (https://github.com/digitalesIch/open-babyphone/pull/346); the field acceptance check above and
+  real-device calibration remain open.
 - Night screen (optional, pending product decision): card `t_d9b65278`.
-- Off-screen alert (optional, blocked until this ADR and the device exist): card `t_a1a46267`;
+- Off-screen alert (optional, on hold as the second priority): card `t_a1a46267`;
   PRs https://github.com/digitalesIch/open-babyphone/pull/344 (detector) and
   https://github.com/digitalesIch/open-babyphone/pull/345 (service).
 
