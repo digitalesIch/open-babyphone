@@ -121,6 +121,20 @@ class ListenViewModelTest {
     }
 
     @Test
+    fun `live cue level flows from the repository into the UI state`() {
+        ListenServiceRepository.updateLiveCueLevel(0.75f)
+        val state = currentState { it.liveCueLevel == 0.75f }
+        assertEquals(0.75f, state.liveCueLevel, 0.001f)
+    }
+
+    @Test
+    fun `terminal session transitions reset the live cue level`() {
+        ListenServiceRepository.updateLiveCueLevel(0.75f)
+        ListenServiceRepository.updateLost()
+        assertEquals(0f, ListenServiceRepository.liveCueLevel.value, 0.001f)
+    }
+
+    @Test
     fun `child device name reflects in state`() {
         ListenServiceRepository.updateChildDeviceName("Nursery")
         assertEquals("Nursery", currentState { it.childDeviceName == "Nursery" }.childDeviceName)

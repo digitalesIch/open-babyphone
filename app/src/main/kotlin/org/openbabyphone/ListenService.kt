@@ -45,6 +45,7 @@ import org.openbabyphone.audio.FrameSequence
 import org.openbabyphone.audio.FrameSequenceDecision
 import org.openbabyphone.audio.JitterBuffer
 import org.openbabyphone.audio.AudioFrameTiming
+import org.openbabyphone.audio.LiveLoudEnvelope
 import org.openbabyphone.audio.PacketLossConcealer
 import org.openbabyphone.audio.SenderTimestampClock
 import org.openbabyphone.audio.AudioDeliveryHealth
@@ -1001,9 +1002,13 @@ class ListenService : Service() {
             audioSink.release()
             return StreamResult.Stopped
         }
+        ListenServiceRepository.updateLiveCueLevel(0f)
 
         val frameSequence = FrameSequence(sessionInfo.firstSequence)
         val jitterBuffer = JitterBuffer()
+        // Live loud-sound cue: relative to the room background of this connection, no state
+        // machine. Only real decoded frames are fed; concealment frames must not drive it.
+        val liveLoudEnvelope = LiveLoudEnvelope()
         val encryptedPayloadBuffer = ByteArray(FrameCodec.MAX_ENCRYPTED_AUDIO_SIZE)
         val headerBuffer = ByteArray(FrameHeader.SIZE)
         val associatedDataBuffer = ByteArray(FrameHeader.SIZE)
@@ -1129,6 +1134,14 @@ class ListenService : Service() {
                                     deliveryHealth.markDelivered()
                                 ) {
                                     volumeHistory.onAudioData(decodedBuffer, 0, sampleCount)
+                                    ListenServiceRepository.updateLiveCueLevel(
+                                        liveLoudEnvelope.onFrame(
+                                            decodedBuffer,
+                                            0,
+                                            sampleCount,
+                                            jitterFrame?.let { it.timestampMs.toLong() } ?: 0L
+                                        )
+                                    )
                                     verifiedAudioThisConnection.set(true)
                                     lossAlertSent = false
                                     redeliveryTracker.markRecovered(claim)

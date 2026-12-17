@@ -81,17 +81,27 @@ class ListenScreenTest {
         composeTestRule.onNodeWithTag("audio_signal_waveform").assertIsDisplayed()
 
         composeTestRule.runOnIdle {
-            state = listeningState(floatArrayOf(0.2f), 4_000L)
+            state = listeningState(floatArrayOf(0.2f), 4_000L, cueLevel = 0.21f)
         }
         composeTestRule.onNodeWithText("Sound detected").assertIsDisplayed()
 
         composeTestRule.runOnIdle {
-            state = listeningState(floatArrayOf(0.9f), 4_000L)
+            state = listeningState(floatArrayOf(0.9f), 4_000L, cueLevel = 0.9f)
         }
         composeTestRule.onNodeWithText("Loud sound").assertIsDisplayed()
 
         composeTestRule.runOnIdle {
-            state = listeningState(floatArrayOf(0f), 1_000L)
+            state = listeningState(floatArrayOf(0.9f), 4_000L, cueLevel = 0.25f)
+        }
+        composeTestRule.onNodeWithText("Loud sound").assertIsDisplayed()
+
+        composeTestRule.runOnIdle {
+            state = listeningState(floatArrayOf(0.9f), 4_000L, cueLevel = 0.19f)
+        }
+        composeTestRule.onNodeWithText("Sound detected").assertIsDisplayed()
+
+        composeTestRule.runOnIdle {
+            state = listeningState(floatArrayOf(0f), 1_000L, cueLevel = 0.9f)
         }
         composeTestRule.onNodeWithText("No recent audio").assertIsDisplayed()
     }
@@ -517,10 +527,15 @@ class ListenScreenTest {
     private fun errorState(type: ListenSessionError): ListenUiState =
         uiState(ListenSessionState.Error(type, "internal reason"))
 
-    private fun listeningState(history: FloatArray, updatedAt: Long): ListenUiState =
+    private fun listeningState(
+        history: FloatArray,
+        updatedAt: Long,
+        cueLevel: Float = 0f
+    ): ListenUiState =
         uiState(ListenSessionState.Listening).copy(
             volumeHistory = history,
-            lastAudioUpdateAtMillis = updatedAt
+            lastAudioUpdateAtMillis = updatedAt,
+            liveCueLevel = cueLevel
         )
 
     private fun fakeBinding(context: Context): ServiceConnectionManager.ServiceBinding {
