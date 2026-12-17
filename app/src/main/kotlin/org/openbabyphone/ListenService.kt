@@ -52,6 +52,9 @@ import org.openbabyphone.audio.AudioDeliveryHealth
 import org.openbabyphone.audio.AudioDeliveryStatus
 import org.openbabyphone.audio.AudioPlaybackSink
 import org.openbabyphone.audio.AudioWriteResult
+import org.openbabyphone.audio.LoudSoundAlertThresholds
+import org.openbabyphone.audio.LoudSoundConfig
+import org.openbabyphone.audio.LoudSoundDetector
 import org.openbabyphone.audio.createAudioPlaybackSink
 import org.openbabyphone.audio.writeAllAudioSamples
 import org.openbabyphone.audio.indicatesOverflow
@@ -91,6 +94,14 @@ class ListenService : Service() {
     private val deliveryHealth = AudioDeliveryHealth(SystemClock::elapsedRealtime)
     private var lossAlertSent = false // Guarded by sessionStateLock.
     @Volatile private var alertNotificationVisible = false
+    @Volatile private var loudSoundAlertVisible = false
+    internal var loudSoundAlertSettings: () -> LoudSoundAlertSettings = {
+        LoudSoundAlertPreferences.read(this)
+    }
+    internal var loudSoundElapsedRealtime: () -> Long = SystemClock::elapsedRealtime
+    internal var loudSoundConfigProvider: () -> LoudSoundConfig? = {
+        LoudSoundAlertThresholds.current()
+    }
     @Volatile private var lastUiUpdateAt = 0L
     private val sessionStateLock = Any()
     private var terminalFailure = false
@@ -130,6 +141,7 @@ class ListenService : Service() {
         this.audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         this.connectivityManager = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
         createAlertNotificationChannel()
+        createLoudSoundNotificationChannels()
     }
 
     override fun onStartCommand(intent: Intent, flags: Int, startId: Int): Int {
@@ -155,6 +167,7 @@ class ListenService : Service() {
             createNotificationChannel()
             // A terminal alert can outlive the service instance that posted it.
             cancelAlertNotification(force = true)
+            cancelLoudSoundAlert(force = true)
             val requestId = intent.getStringExtra("requestId").orEmpty()
             val expectedChildId = intent.getStringExtra("expectedChildId").orEmpty()
             val expectedPairingId = intent.getStringExtra("expectedPairingId").orEmpty()
@@ -231,6 +244,7 @@ class ListenService : Service() {
         ListenServiceRepository.updateStopped()
 
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        cancelLoudSoundAlert(force = true)
         if (!terminalError) {
             Toast.makeText(this, R.string.stopped, Toast.LENGTH_SHORT).show()
         }
@@ -356,6 +370,99 @@ class ListenService : Service() {
         if (!force && !alertNotificationVisible) return
         alertNotificationVisible = false
         notificationManager.cancel(ALERT_NOTIFICATION_ID)
+    }
+
+    /**
+     * Creates both loud-sound channels up front. On API 26+ the channel owns vibration, and
+     * an existing channel's vibration cannot be changed by the app, so the opt-in selects the
+     * channel instead of mutating one (ADR 0001). Neither channel is deleted or mutated later.
+     */
+    private fun createLoudSoundNotificationChannels() {
+        val silentChannel = NotificationChannel(
+            LOUD_SOUND_CHANNEL_ID,
+            getString(R.string.loud_sound_alert_channel),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            setSound(null, null)
+            enableVibration(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        val vibrateChannel = NotificationChannel(
+            LOUD_SOUND_VIBRATE_CHANNEL_ID,
+            getString(R.string.loud_sound_alert_channel_vibrate),
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            setSound(null, null)
+            enableVibration(true)
+            vibrationPattern = LOUD_SOUND_VIBRATION_PATTERN
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        notificationManager.createNotificationChannels(listOf(silentChannel, vibrateChannel))
+    }
+
+    private fun cancelLoudSoundAlert(force: Boolean = false) {
+        if (!force && !loudSoundAlertVisible) return
+        loudSoundAlertVisible = false
+        notificationManager.cancel(LOUD_SOUND_NOTIFICATION_ID)
+    }
+
+    internal fun buildLoudSoundNotification(channelId: String): Notification {
+        val contentIntent = buildResumePendingIntent(LOUD_SOUND_REQUEST_CODE)
+        return NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(R.drawable.listening_notification)
+            .setContentTitle(getString(R.string.loud_sound_alert_title))
+            .setContentText(getString(R.string.loud_sound_alert_text))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(contentIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
+
+    private fun postLoudSoundAlert(settings: LoudSoundAlertSettings) {
+        val channelId = if (settings.vibration) {
+            LOUD_SOUND_VIBRATE_CHANNEL_ID
+        } else {
+            LOUD_SOUND_CHANNEL_ID
+        }
+        try {
+            notificationManager.notify(
+                LOUD_SOUND_NOTIFICATION_ID,
+                buildLoudSoundNotification(channelId)
+            )
+            loudSoundAlertVisible = true
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Failed to post loud sound alert", e)
+        }
+    }
+
+    /**
+     * Feeds one delivered, decoded real frame to the loud-sound detector and posts or clears
+     * the alert according to the opt-in settings. Call from the playback thread only.
+     */
+    internal fun processLoudSoundFrame(
+        detector: LoudSoundDetector,
+        samples: ShortArray,
+        sampleCount: Int
+    ) {
+        val settings = loudSoundAlertSettings()
+        if (!settings.enabled) {
+            detector.reset()
+            cancelLoudSoundAlert()
+            return
+        }
+        val result = try {
+            detector.onFrame(samples, 0, sampleCount, loudSoundElapsedRealtime())
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "Failed to process loud sound frame", e)
+            return
+        }
+        if (result.alertTriggered) {
+            postLoudSoundAlert(settings)
+        } else if (result.conditionEnded) {
+            cancelLoudSoundAlert()
+        }
     }
 
     /**
@@ -820,6 +927,7 @@ class ListenService : Service() {
         }
         if (terminalOwnership == null) return
 
+        cancelLoudSoundAlert(force = true)
         ActiveListenSessionRegistry.markInactive(terminalOwnership.sessionToken)
         if (terminalOwnership.recoveryRequired) {
             ServiceRecoveryNotifier.notifyListenActionRequired(this, terminalOwnership.sessionToken)
@@ -950,6 +1058,7 @@ class ListenService : Service() {
         verifiedAudioThisConnection: AtomicBoolean
     ): StreamResult {
         Log.i(TAG, "Setting up stream")
+        cancelLoudSoundAlert(force = true)
         requestAudioFocus()
         val audioSink = try {
             audioPlaybackFactory()
@@ -1009,6 +1118,7 @@ class ListenService : Service() {
         // Live loud-sound cue: relative to the room background of this connection, no state
         // machine. Only real decoded frames are fed; concealment frames must not drive it.
         val liveLoudEnvelope = LiveLoudEnvelope()
+        val loudSoundDetector = loudSoundConfigProvider()?.let(::LoudSoundDetector)
         val encryptedPayloadBuffer = ByteArray(FrameCodec.MAX_ENCRYPTED_AUDIO_SIZE)
         val headerBuffer = ByteArray(FrameHeader.SIZE)
         val associatedDataBuffer = ByteArray(FrameHeader.SIZE)
@@ -1153,6 +1263,9 @@ class ListenService : Service() {
                                 }
                             }
                             if (delivered && isWorkerActive(claim)) {
+                                loudSoundDetector?.let { detector ->
+                                    processLoudSoundFrame(detector, decodedBuffer, sampleCount)
+                                }
                                 notifyUiThrottled()
                             }
                         }
@@ -1368,9 +1481,14 @@ class ListenService : Service() {
         private const val TAG = "ListenService"
         const val CHANNEL_ID = TAG
         const val ALERT_CHANNEL_ID = "connection_lost_alert"
+        const val LOUD_SOUND_CHANNEL_ID = "loud_sound"
+        const val LOUD_SOUND_VIBRATE_CHANNEL_ID = "loud_sound_vibrate"
         const val ID = 902938409
         private const val ALERT_NOTIFICATION_ID = 902938410
+        private const val LOUD_SOUND_NOTIFICATION_ID = 902938411
         private const val ALERT_REQUEST_CODE = 1
+        private const val LOUD_SOUND_REQUEST_CODE = 2
+        private val LOUD_SOUND_VIBRATION_PATTERN = longArrayOf(0, 400, 200, 400, 200, 400)
         private const val FOREGROUND_REQUEST_CODE = 0
         private const val MAX_RECONNECT_ATTEMPTS = 5
         private const val SOCKET_READ_TIMEOUT_MS = 1000

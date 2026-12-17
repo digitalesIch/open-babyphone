@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.Density
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SdkSuppress
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -235,6 +236,26 @@ class SettingsScreenTest {
         composeTestRule.onNodeWithText(
             composeTestRule.activity.getString(R.string.could_not_open_link)
         ).assertIsDisplayed()
+    }
+
+    @Test
+    fun loudSoundSwitches_areDisabledWhileThresholdsAreUnmeasured() {
+        setSettingsContent()
+
+        composeTestRule.onNodeWithTag("loud_sound_alert_unavailable")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("loud_sound_alert_switch")
+            .performScrollTo()
+            .assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("loud_sound_vibration_switch")
+            .performScrollTo()
+            .assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("loud_sound_alert_switch").performClick()
+        composeTestRule.runOnIdle {
+            assertFalse(LoudSoundAlertPreferences.readEnabled(composeTestRule.activity))
+            assertFalse(LoudSoundAlertPreferences.readVibration(composeTestRule.activity))
+        }
     }
 
     private fun setSettingsContent(
